@@ -1,0 +1,21 @@
+# OWASP ASVS Level 2 Security Checklist
+
+- [x] Argon2id password hashing (`@node-rs/argon2`)
+- [x] Rotating refresh tokens with family reuse detection
+- [x] HttpOnly, Secure (prod), SameSite=Lax cookies + double-submit CSRF guard
+- [x] Short-lived access tokens (15m default) + Bearer token support for Expo mobile
+- [x] Hashed 5-minute OTP, max 5 attempts, 60s resend cooldown, per-IP & per-phone rate limit
+- [x] RFC 6238 TOTP MFA + hashed recovery codes for staff
+- [x] Global deny-by-default `AuthGuard` + `CsrfGuard` + `RolesGuard`
+- [x] Ownership / IDOR checks on consultations, appointments, orders, prescriptions
+- [x] Field-level AES-256-GCM encryption for clinical notes, symptoms, allergies
+- [x] Append-only `AuditLog` with PII redaction
+- [x] Tamper-evident HMAC-signed e-prescriptions with non-PII QR verification
+- [x] Raw-body HMAC-SHA256 verification + idempotency for Razorpay webhooks
+- [x] Schedule E(1) hard lock + default `requiresPrescription = true`
+- [x] Cure/guarantee claim blocker (Drugs & Magic Remedies Act)
+- [x] Helmet security headers (HSTS, CSP, X-Frame-Options, Referrer-Policy)
+- [x] Parameterized Prisma ORM queries only (zero raw string SQL)
+- [ ] External CERT-In VAPT penetration test before real-patient production launch
+- [ ] Production secret manager + KMS key rotation wired in India cloud region
+- [ ] ClamAV malware scanning connected to private S3 upload queue

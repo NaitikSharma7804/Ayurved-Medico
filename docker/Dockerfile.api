@@ -1,0 +1,18 @@
+FROM node:22-alpine AS base
+RUN corepack enable && corepack prepare pnpm@9.15.4 --activate
+WORKDIR /app
+
+COPY package.json pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY packages ./packages
+COPY apps/api ./apps/api
+
+RUN pnpm install --frozen-lockfile || pnpm install
+RUN pnpm --filter @pamch/api prisma:generate
+RUN pnpm --filter @pamch/api... build
+
+FROM node:22-alpine AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=base /app ./
+EXPOSE 4000
+CMD ["node", "apps/api/dist/src/main.js"]

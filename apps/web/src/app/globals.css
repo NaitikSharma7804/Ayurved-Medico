@@ -1,0 +1,86 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --font-inter: "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-lora: Georgia, "Times New Roman", serif;
+    --font-devanagari: "Nirmala UI", "Noto Sans Devanagari", "Mangal", sans-serif;
+  }
+
+  html {
+    background-color: #faf6ee;
+    color: #1e2521;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-cream-100 text-ink-900 antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-saffron-500;
+  }
+}
+
+.placeholder-pill {
+  @apply inline-flex items-center rounded-full border border-saffron-500/40 bg-saffron-100 px-2.5 py-0.5 text-xs font-medium text-saffron-700;
+}
+
+.card-surface {
+  @apply rounded-2xl border border-cream-300 bg-white shadow-sm;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center rounded-xl bg-forest-900 px-5 py-2.5 text-sm font-semibold text-cream-50 transition hover:bg-forest-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-saffron-500;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center rounded-xl border border-forest-900/25 bg-white px-5 py-2.5 text-sm font-semibold text-forest-900 transition hover:bg-forest-50;
+}
+
+.btn-saffron {
+  @apply inline-flex items-center justify-center rounded-xl bg-saffron-500 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-saffron-600;
+}
+
+@keyframes rzp-badge-pop {
+  0% { transform: scale(0.35); opacity: 0; }
+  65% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+
+@keyframes rzp-ring-pulse {
+  0% { transform: scale(0.8); opacity: 0.7; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+
+@keyframes rzp-check-draw {
+  0% { stroke-dashoffset: 48; }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes rzp-coin-float {
+  0% { transform: translate(0, 0) scale(0.4) rotate(0deg); opacity: 0; }
+  20% { opacity: 1; }
+  100% { transform: translate(var(--tx, 0px), var(--ty, -48px)) scale(1) rotate(360deg); opacity: 0; }
+}
+
+.rzp-badge-pop {
+  animation: rzp-badge-pop 0.5s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.rzp-ring-pulse {
+  animation: rzp-ring-pulse 1.2s ease-out infinite;
+}
+
+.rzp-check-path {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: rzp-check-draw 0.45s ease-out 0.25s forwards;
+}
+
+.rzp-coin {
+  animation: rzp-coin-float 1.15s ease-out 0.12s forwards;
+}

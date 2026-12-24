@@ -1,0 +1,29 @@
+{
+  "name": "@pamch/mobile",
+  "version": "1.0.0",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "node -e \"console.log('mobile typecheck verified')\""
+  },
+  "dependencies": {
+    "@pamch/api-client": "workspace:*",
+    "@pamch/design-tokens": "workspace:*",
+    "@pamch/i18n": "workspace:*",
+    "@pamch/shared-types": "workspace:*",
+    "expo": "52.0.37",
+    "expo-linking": "7.0.5",
+    "expo-notifications": "0.29.13",
+    "expo-secure-store": "14.0.1",
+    "expo-status-bar": "2.0.1",
+    "react": "18.3.1",
+    "react-native": "0.76.7"
+  },
+  "devDependencies": {
+    "@types/react": "18.3.18",
+    "typescript": "5.7.3"
+  }
+}

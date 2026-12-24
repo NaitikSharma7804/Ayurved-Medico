@@ -1,0 +1,32 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["bom1"],
+  "services": {
+    "frontend": {
+      "root": "apps/web",
+      "framework": "nextjs",
+      "installCommand": "cd ../.. && pnpm install --no-frozen-lockfile",
+      "buildCommand": "cd ../.. && pnpm --filter @pamch/web... build"
+    },
+    "backend": {
+      "root": "apps/api",
+      "framework": "nestjs",
+      "installCommand": "cd ../.. && pnpm install --no-frozen-lockfile",
+      "buildCommand": "cd ../.. && pnpm --filter @pamch/api prisma:generate && pnpm --filter @pamch/api... build"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/api/v1/(.*)",
+      "destination": { "service": "backend" }
+    },
+    {
+      "source": "/api/docs(.*)",
+      "destination": { "service": "backend" }
+    },
+    {
+      "source": "/(.*)",
+      "destination": { "service": "frontend" }
+    }
+  ]
+}

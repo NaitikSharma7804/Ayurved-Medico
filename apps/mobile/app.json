@@ -1,0 +1,31 @@
+{
+  "expo": {
+    "name": "PAMCH",
+    "slug": "pamch-health",
+    "version": "1.0.0",
+    "scheme": "pamch",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "in.pamch.app",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Used only during live teleconsultation video calls (not recorded by default).",
+        "NSMicrophoneUsageDescription": "Used only during live teleconsultation audio/video calls (not recorded by default)."
+      }
+    },
+    "android": {
+      "package": "in.pamch.app",
+      "permissions": ["CAMERA", "RECORD_AUDIO", "POST_NOTIFICATIONS"],
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [{ "scheme": "pamch" }, { "scheme": "https", "host": "www.pamch.in", "pathPrefix": "/app" }],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
+    },
+    "plugins": ["expo-secure-store", "expo-notifications"]
+  }
+}

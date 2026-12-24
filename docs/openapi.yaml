@@ -1,0 +1,592 @@
+openapi: 3.1.0
+info:
+  title: PAMCH Platform REST API
+  version: 1.0.0
+  description: |
+    Versioned REST API (`/api/v1`) for Punjab Ayurved Medical College and Hospital (PAMCH):
+    College website, NCISM disclosures, OPD appointments, free ASU teleconsultation,
+    Ayurvedic pharmacy store, student/faculty/staff portal, admin CMS, and Expo mobile app.
+    All protected endpoints are deny-by-default with RBAC + ownership verification.
+servers:
+  - url: http://localhost:4000/api/v1
+    description: Local development
+  - url: https://api.staging.pamch.in/api/v1
+    description: Staging (placeholder)
+  - url: https://api.pamch.in/api/v1
+    description: Production (confirm domain ownership)
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Public
+  - name: NCISM
+  - name: Grievances
+  - name: Appointments
+  - name: Consultations
+  - name: Prescriptions
+  - name: Pharmacy
+  - name: Orders
+  - name: Portal
+  - name: Admin
+  - name: Audit
+  - name: Privacy
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: pamch_access
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [statusCode, message, code]
+      properties:
+        statusCode: { type: integer }
+        code: { type: string }
+        message: { type: string }
+        details: { type: object }
+        requestId: { type: string }
+    PaginationMeta:
+      type: object
+      properties:
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+        totalPages: { type: integer }
+    OtpRequest:
+      type: object
+      required: [phone]
+      properties:
+        phone: { type: string, example: "+919876543210" }
+    OtpVerify:
+      type: object
+      required: [phone, code]
+      properties:
+        phone: { type: string }
+        code: { type: string, minLength: 6, maxLength: 6 }
+        clientType: { type: string, enum: [web, mobile], default: web }
+    EmailLogin:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string }
+        totpCode: { type: string }
+        clientType: { type: string, enum: [web, mobile], default: web }
+    ConsentGrant:
+      type: object
+      required: [purpose, policyVersion, granted]
+      properties:
+        purpose:
+          type: string
+          enum: [TELECONSULTATION, MEDICAL_DATA_PROCESSING, PHARMACY_ORDER, MARKETING_UPDATES, GUARDIAN_CONSENT]
+        policyVersion: { type: string }
+        granted: { type: boolean }
+        guardianName: { type: string }
+        guardianRelation: { type: string }
+    CreateAppointment:
+      type: object
+      required: [slotId]
+      properties:
+        slotId: { type: string, format: uuid }
+        familyMemberId: { type: string, format: uuid, nullable: true }
+        reason: { type: string }
+        isTeleconsultation: { type: boolean, default: false }
+    ConsultationIntake:
+      type: object
+      required: [symptoms, allergies, currentMedicines, consentId, patientAgeYears]
+      properties:
+        symptoms: { type: string }
+        medicalHistory: { type: string }
+        allergies: { type: string }
+        currentMedicines: { type: string }
+        isPregnantOrBreastfeeding: { type: boolean }
+        patientAgeYears: { type: integer, minimum: 0, maximum: 120 }
+        guardianName: { type: string }
+        emergencyChestPain: { type: boolean }
+        emergencyBreathingDifficulty: { type: boolean }
+        emergencySevereBleeding: { type: boolean }
+        emergencyUnconsciousOrStroke: { type: boolean }
+        emergencySuicidalThoughts: { type: boolean }
+        consentId: { type: string, format: uuid }
+    CreatePrescription:
+      type: object
+      required: [diagnosis, items]
+      properties:
+        diagnosis: { type: string }
+        advice: { type: string }
+        followUpDate: { type: string, format: date }
+        items:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [medicineName, dosage, frequency, durationDays, quantity]
+            properties:
+              productId: { type: string, format: uuid, nullable: true }
+              medicineName: { type: string }
+              dosage: { type: string }
+              frequency: { type: string }
+              durationDays: { type: integer, minimum: 1 }
+              quantity: { type: integer, minimum: 1 }
+              instructions: { type: string }
+    CreateOrder:
+      type: object
+      required: [shippingAddress, pincode, paymentMethod]
+      properties:
+        shippingAddress: { type: string }
+        city: { type: string }
+        state: { type: string }
+        pincode: { type: string }
+        paymentMethod: { type: string, enum: [RAZORPAY, COD] }
+        prescriptionId: { type: string, format: uuid, nullable: true }
+        uploadedPrescriptionKey: { type: string, nullable: true }
+        couponCode: { type: string, nullable: true }
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Liveness & dependency readiness check
+      responses:
+        "200": { description: Service healthy }
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Request hashed 5-minute SMS OTP (rate-limited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OtpRequest" }
+      responses:
+        "202": { description: OTP dispatched (no PII leaked) }
+        "429": { description: Rate limited or resend cooldown active }
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify OTP and issue HttpOnly cookies (web) or tokens (mobile)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OtpVerify" }
+      responses:
+        "200": { description: Authenticated }
+        "401": { description: Invalid or expired OTP }
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Email + password login (TOTP MFA required for staff/doctors/admins)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EmailLogin" }
+      responses:
+        "200": { description: Authenticated or MFA challenge }
+        "401": { description: Invalid credentials }
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token with reuse detection
+      responses:
+        "200": { description: Tokens rotated }
+        "401": { description: Invalid or reused token (family revoked) }
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current session
+      responses:
+        "200": { description: Logged out }
+  /auth/logout-all:
+    post:
+      tags: [Auth]
+      summary: Revoke all sessions across devices
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: All sessions revoked }
+  /auth/sessions:
+    get:
+      tags: [Auth]
+      summary: List active user sessions
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Active sessions }
+  /auth/me:
+    get:
+      tags: [Auth]
+      summary: Current authenticated user profile and roles
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Current user }
+  /auth/mfa/setup:
+    post:
+      tags: [Auth]
+      summary: Generate TOTP secret and recovery codes for staff
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: MFA setup data }
+  /auth/mfa/verify:
+    post:
+      tags: [Auth]
+      summary: Verify and enable TOTP MFA
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: MFA enabled }
+
+  /privacy/consents:
+    get:
+      tags: [Privacy]
+      summary: List user's purpose-wise DPDP consents
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Consent history }
+    post:
+      tags: [Privacy]
+      summary: Record explicit consent or withdrawal
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConsentGrant" }
+      responses:
+        "201": { description: Consent recorded }
+  /privacy/data-export:
+    post:
+      tags: [Privacy]
+      summary: Request DPDP access/export of own personal data
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "202": { description: Export generated / queued }
+  /privacy/account:
+    delete:
+      tags: [Privacy]
+      summary: Request account erasure (in-app deletion, retains legally mandated records)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Erasure request processed }
+
+  /public/pages/{slug}:
+    get:
+      tags: [Public]
+      summary: Published CMS page (EN/HI)
+      parameters:
+        - in: path
+          name: slug
+          required: true
+          schema: { type: string }
+        - in: query
+          name: lang
+          schema: { type: string, enum: [en, hi, pa], default: en }
+      responses:
+        "200": { description: Published page content }
+  /public/departments:
+    get:
+      tags: [Public]
+      summary: List college & hospital departments
+      responses:
+        "200": { description: Departments list }
+  /public/faculty:
+    get:
+      tags: [Public]
+      summary: Public faculty directory (verified placeholder-safe records)
+      responses:
+        "200": { description: Faculty directory }
+  /public/notices:
+    get:
+      tags: [Public]
+      summary: Published notices, circulars, tenders, and events
+      responses:
+        "200": { description: Notices list }
+  /public/search:
+    get:
+      tags: [Public]
+      summary: Site-wide search across published pages, notices, departments, faculty, and live products
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Search results }
+  /public/admissions/enquiries:
+    post:
+      tags: [Public]
+      summary: Submit BAMS admission enquiry
+      responses:
+        "201": { description: Enquiry submitted }
+
+  /ncism/disclosures:
+    get:
+      tags: [NCISM]
+      summary: Published dated & versioned NCISM disclosure records (no Aadhaar/patient PII)
+      responses:
+        "200": { description: NCISM disclosure items }
+
+  /grievances:
+    post:
+      tags: [Grievances]
+      summary: Submit committee complaint (Anti-Ragging, ICC, Grievance, SC/ST Cell)
+      responses:
+        "201": { description: Ticket created }
+  /grievances/track/{ticketNo}:
+    get:
+      tags: [Grievances]
+      summary: Track grievance status by ticket number (no sensitive details exposed)
+      parameters:
+        - in: path
+          name: ticketNo
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Ticket status }
+
+  /appointments/slots:
+    get:
+      tags: [Appointments]
+      summary: Browse available OPD & free teleconsultation slots
+      responses:
+        "200": { description: Available slots }
+  /appointments:
+    get:
+      tags: [Appointments]
+      summary: List appointments scoped to caller role/ownership
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Scoped appointments }
+    post:
+      tags: [Appointments]
+      summary: Book OPD appointment or free teleconsultation slot
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAppointment" }
+      responses:
+        "201": { description: Appointment booked }
+  /appointments/{id}/status:
+    patch:
+      tags: [Appointments]
+      summary: Update queue status (Receptionist/Doctor/Admin — no clinical notes)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Status updated }
+
+  /consultations:
+    get:
+      tags: [Consultations]
+      summary: List caller's own (patient) or assigned (doctor) consultations
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Scoped consultations }
+  /consultations/intake:
+    post:
+      tags: [Consultations]
+      summary: Start free consultation intake (₹0) with emergency symptom triage & consent check
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConsultationIntake" }
+      responses:
+        "201": { description: Consultation created or EMERGENCY_STOP returned }
+  /consultations/{id}:
+    get:
+      tags: [Consultations]
+      summary: Get consultation record (audit-logged; owner patient or assigned doctor only)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Consultation details }
+        "403": { description: Forbidden }
+  /consultations/{id}/video-token:
+    post:
+      tags: [Consultations]
+      summary: Issue short-lived WebRTC/LiveKit room token (no recording by default)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Room token issued }
+  /consultations/{id}/notes:
+    post:
+      tags: [Consultations]
+      summary: Add encrypted clinical note (verified assigned Doctor only)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "201": { description: Note saved }
+  /consultations/{id}/decline:
+    post:
+      tags: [Consultations]
+      summary: Decline teleconsult and recommend in-person OPD visit
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Declined }
+  /consultations/{id}/prescriptions:
+    post:
+      tags: [Consultations]
+      summary: Issue signed tamper-evident e-Prescription with QR verification token
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePrescription" }
+      responses:
+        "201": { description: e-Prescription signed and created }
+
+  /prescriptions:
+    get:
+      tags: [Prescriptions]
+      summary: List own (patient) / issued (doctor) / pending verification (pharmacist) prescriptions
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Scoped prescriptions }
+  /prescriptions/{id}:
+    get:
+      tags: [Prescriptions]
+      summary: View prescription (audit-logged)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Prescription detail }
+  /prescriptions/verify/{qrToken}:
+    get:
+      tags: [Prescriptions]
+      summary: Public tamper-evidence verification via QR token (minimal non-PII status)
+      responses:
+        "200": { description: Signature authenticity result }
+
+  /pharmacy/products:
+    get:
+      tags: [Pharmacy]
+      summary: List published, pharmacist-approved Ayurvedic products (respects launch switch)
+      responses:
+        "200": { description: Product catalogue }
+  /pharmacy/products/{slug}:
+    get:
+      tags: [Pharmacy]
+      summary: Product detail with ingredients, licence, cautions, Schedule E(1) flag
+      responses:
+        "200": { description: Product detail }
+  /pharmacy/cart:
+    get:
+      tags: [Pharmacy]
+      summary: Get authenticated customer cart
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Cart }
+  /pharmacy/cart/items:
+    post:
+      tags: [Pharmacy]
+      summary: Add/update cart item
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Updated cart }
+  /pharmacy/pincode/{pincode}:
+    get:
+      tags: [Pharmacy]
+      summary: Check delivery serviceability and COD eligibility
+      responses:
+        "200": { description: Serviceability result }
+  /pharmacy/adverse-events:
+    post:
+      tags: [Pharmacy]
+      summary: Submit adverse drug reaction (ADR) report
+      responses:
+        "201": { description: ADR report recorded }
+
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List caller's orders (or all orders for Store Manager/Pharmacist/Admin)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Orders list }
+    post:
+      tags: [Orders]
+      summary: Create order (enforces store launch switch, Rx gate, quantity limits)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateOrder" }
+      responses:
+        "201": { description: Order created }
+        "403": { description: Store pre-launch or forbidden }
+  /orders/{id}/verify-rx:
+    patch:
+      tags: [Orders]
+      summary: Pharmacist approves/rejects prescription (auto-refund on reject)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Verification saved }
+  /orders/{id}/allocate-batch:
+    post:
+      tags: [Orders]
+      summary: FEFO batch allocation and inventory ledger entry
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Batches allocated }
+  /orders/{id}/ship:
+    post:
+      tags: [Orders]
+      summary: Create shipment via courier adapter
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Shipment created }
+  /orders/webhooks/razorpay:
+    post:
+      tags: [Orders]
+      summary: Idempotent HMAC-verified Razorpay webhook
+      responses:
+        "200": { description: Processed idempotently }
+        "400": { description: Invalid signature }
+
+  /portal/student/dashboard:
+    get:
+      tags: [Portal]
+      summary: Student's own attendance, timetable, results, notices, study material
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Student dashboard }
+  /portal/faculty/dashboard:
+    get:
+      tags: [Portal]
+      summary: Faculty's assigned classes, courses, materials
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Faculty dashboard }
+  /portal/faculty/attendance:
+    post:
+      tags: [Portal]
+      summary: Record attendance for assigned course
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "201": { description: Attendance recorded }
+
+  /admin/pages:
+    get: { tags: [Admin], summary: List CMS pages including drafts, responses: { "200": { description: Pages } } }
+    post: { tags: [Admin], summary: Create draft CMS page, responses: { "201": { description: Draft created } } }
+  /admin/pages/{id}/status:
+    patch: { tags: [Admin], summary: Transition draft -> review -> publish with revision snapshot, responses: { "200": { description: Updated } } }
+  /admin/settings:
+    get: { tags: [Admin], summary: Read feature flags & settings, responses: { "200": { description: Settings } } }
+    patch: { tags: [Admin], summary: Update feature flags (Super Admin only), responses: { "200": { description: Updated } } }
+  /admin/doctors/{id}/verify:
+    patch: { tags: [Admin], summary: Verify registered Ayurveda practitioner licence, responses: { "200": { description: Verified } } }
+  /admin/users:
+    get: { tags: [Admin], summary: List users & roles (Super Admin / College Admin), responses: { "200": { description: Users } } }
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Read append-only audit log (Super Admin only)
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      responses:
+        "200": { description: Audit entries }

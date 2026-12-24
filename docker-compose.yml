@@ -1,0 +1,46 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pamch
+      POSTGRES_PASSWORD: pamch_dev_password
+      POSTGRES_DB: pamch_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - pamch_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pamch -d pamch_dev"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio:
+    image: cgr.dev/chainguard/minio:latest
+    restart: unless-stopped
+    user: "0:0" # Local dev named-volume compatibility; use managed S3 in staging/prod
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: pamch_minio_dev
+      MINIO_ROOT_PASSWORD: pamch_minio_dev_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - pamch_minio_data:/data
+
+volumes:
+  pamch_pg_data:
+  pamch_minio_data:

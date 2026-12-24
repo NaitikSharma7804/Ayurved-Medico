@@ -1,0 +1,26 @@
+{
+  "name": "pamch-platform",
+  "private": true,
+  "version": "1.0.0",
+  "description": "PAMCH College, Hospital, Ayurvedic Pharmacy & Free Consultation Platform",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @pamch/api prisma:generate",
+    "db:migrate": "pnpm --filter @pamch/api prisma:migrate",
+    "db:seed": "pnpm --filter @pamch/api prisma:seed",
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,yaml}\""
+  },
+  "devDependencies": {
+    "prettier": "3.4.2",
+    "turbo": "2.4.2",
+    "typescript": "5.7.3"
+  }
+}

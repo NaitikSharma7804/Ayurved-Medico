@@ -1,0 +1,917 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- ENUMS ----------
+enum RoleCode {
+  GUEST
+  PATIENT
+  STUDENT
+  FACULTY
+  DOCTOR
+  PHARMACIST
+  RECEPTIONIST
+  STORE_MANAGER
+  CONTENT_EDITOR
+  COLLEGE_ADMIN
+  SUPER_ADMIN
+}
+
+enum ContentStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  ARCHIVED
+}
+
+enum ConsentPurpose {
+  TELECONSULTATION
+  MEDICAL_DATA_PROCESSING
+  PHARMACY_ORDER
+  MARKETING_UPDATES
+  GUARDIAN_CONSENT
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CHECKED_IN
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ConsultationStatus {
+  INTAKE_SUBMITTED
+  EMERGENCY_STOPPED
+  WAITING
+  ACTIVE
+  COMPLETED
+  DECLINED_REFER_OPD
+  CANCELLED
+}
+
+enum OrderStatus {
+  PENDING_RX_REVIEW
+  RX_APPROVED
+  RX_REJECTED
+  AWAITING_PAYMENT
+  PAID
+  BATCH_ALLOCATED
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  RAZORPAY
+  COD
+}
+
+enum PaymentStatus {
+  PENDING
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum RefundStatus {
+  INITIATED
+  PROCESSED
+  FAILED
+}
+
+enum InventoryMovementType {
+  RECEIVED
+  ALLOCATED_FEFO
+  RETURNED
+  ADJUSTMENT
+  EXPIRED_WRITE_OFF
+  RECALLED
+}
+
+enum CommitteeType {
+  ANTI_RAGGING
+  INTERNAL_COMPLAINTS
+  GRIEVANCE_REDRESSAL
+  SC_ST_CELL
+}
+
+enum GrievanceStatus {
+  OPEN
+  UNDER_REVIEW
+  ACTION_TAKEN
+  CLOSED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LEAVE
+}
+
+enum AdverseSeverity {
+  MILD
+  MODERATE
+  SEVERE
+}
+
+// ---------- IDENTITY & RBAC ----------
+model User {
+  id                  String    @id @default(uuid())
+  email               String?   @unique
+  phone               String?   @unique
+  fullName            String
+  passwordHash        String?
+  isActive            Boolean   @default(true)
+  isEmailVerified     Boolean   @default(false)
+  isPhoneVerified     Boolean   @default(false)
+  mfaEnabled          Boolean   @default(false)
+  totpSecretEnc       String?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  preferredLocale     String    @default("en")
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  deletedAt           DateTime?
+
+  roles            UserRole[]
+  sessions         Session[]
+  mfaRecoveryCodes MfaRecoveryCode[]
+  consents         Consent[]
+  auditLogs        AuditLog[]
+  patientProfile   PatientProfile?
+  doctorProfile    DoctorProfile?
+  staffProfile     StaffProfile?
+  studentProfile   StudentProfile?
+  grievances       Grievance[]
+  notifications    Notification[]
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  code        RoleCode         @unique
+  name        String
+  description String?
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  code        String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model UserRole {
+  userId     String
+  roleId     String
+  assignedAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role       Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model Session {
+  id            String         @id @default(uuid())
+  userId        String
+  familyId      String         @unique @default(uuid())
+  clientType    String         @default("web")
+  userAgent     String?
+  ipHash        String?
+  isRevoked     Boolean        @default(false)
+  revokedReason String?
+  expiresAt     DateTime
+  createdAt     DateTime       @default(now())
+  lastSeenAt    DateTime       @default(now())
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id         String    @id @default(uuid())
+  sessionId  String
+  tokenHash  String    @unique
+  replacedBy String?
+  revokedAt  DateTime?
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  session    Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model OtpChallenge {
+  id         String    @id @default(uuid())
+  phone      String
+  codeHash   String
+  attempts   Int       @default(0)
+  maxAttempts Int      @default(5)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ipHash     String?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model MfaRecoveryCode {
+  id       String    @id @default(uuid())
+  userId   String
+  codeHash String
+  usedAt   DateTime?
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ---------- PRIVACY & AUDIT ----------
+model Consent {
+  id               String         @id @default(uuid())
+  userId           String
+  purpose          ConsentPurpose
+  policyVersion    String         @default("1.0")
+  granted          Boolean
+  guardianName     String?
+  guardianRelation String?
+  grantedAt        DateTime       @default(now())
+  withdrawnAt      DateTime?
+  ipHash           String?
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  actorUserId  String?
+  actorRoles   String[]
+  action       String
+  resourceType String
+  resourceId   String?
+  outcome      String   @default("SUCCESS")
+  ipHash       String?
+  userAgent    String?
+  metadataJson Json?
+  createdAt    DateTime @default(now())
+  actor        User?    @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([resourceType, resourceId])
+  @@index([actorUserId, createdAt])
+}
+
+// ---------- PROFILES ----------
+model PatientProfile {
+  id           String    @id @default(uuid())
+  userId       String    @unique
+  dateOfBirth  DateTime?
+  gender       String?
+  address      String?
+  city         String?
+  state        String?
+  pincode      String?
+  bloodGroup   String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyMembers FamilyMember[]
+  appointments  Appointment[]
+  consultations Consultation[]
+  prescriptions Prescription[]
+  carts         Cart[]
+  orders        Order[]
+}
+
+model FamilyMember {
+  id           String    @id @default(uuid())
+  patientId    String
+  fullName     String
+  relation     String
+  dateOfBirth  DateTime?
+  gender       String?
+  createdAt    DateTime  @default(now())
+  deletedAt    DateTime?
+
+  patient       PatientProfile @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  appointments  Appointment[]
+  consultations Consultation[]
+}
+
+model Department {
+  id          String  @id @default(uuid())
+  code        String  @unique
+  slug        String  @unique
+  nameEn      String
+  nameHi      String?
+  descriptionEn String?
+  descriptionHi String?
+  isHospital  Boolean @default(true)
+  isAcademic  Boolean @default(true)
+  createdAt   DateTime @default(now())
+
+  doctors DoctorProfile[]
+  staff   StaffProfile[]
+  courses Course[]
+  slots   Slot[]
+}
+
+model DoctorProfile {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  departmentId      String
+  registrationNo    String   @unique
+  qualification     String
+  experienceYears   Int      @default(0)
+  teacherCode       String?
+  photoUrl          String?
+  bioEn             String?
+  bioHi             String?
+  isVerifiedByAdmin Boolean  @default(false)
+  verifiedAt        DateTime?
+  verifiedByUserId  String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department    Department     @relation(fields: [departmentId], references: [id])
+  slots         Slot[]
+  appointments  Appointment[]
+  consultations Consultation[]
+  prescriptions Prescription[]
+}
+
+model StaffProfile {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  departmentId String?
+  designation  String
+  employeeCode String   @unique
+  staffType    String   @default("TEACHING") // TEACHING | NON_TEACHING | HOSPITAL
+  teacherCode  String?
+  createdAt    DateTime @default(now())
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department Department? @relation(fields: [departmentId], references: [id])
+}
+
+model StudentProfile {
+  id            String   @id @default(uuid())
+  userId        String   @unique
+  rollNumber    String   @unique
+  batchYear     Int
+  program       String   @default("BAMS")
+  currentYear   Int      @default(1)
+  category      String?
+  createdAt     DateTime @default(now())
+
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attendance Attendance[]
+  results    Result[]
+}
+
+// ---------- ACADEMICS & CMS ----------
+model Course {
+  id            String   @id @default(uuid())
+  code          String   @unique
+  departmentId  String
+  titleEn       String
+  titleHi       String?
+  bamsYear      Int      @default(1)
+  timetableNote String?
+  materialUrl   String?
+  department    Department   @relation(fields: [departmentId], references: [id])
+  attendance    Attendance[]
+  results       Result[]
+}
+
+model Attendance {
+  id        String           @id @default(uuid())
+  studentId String
+  courseId  String
+  date      DateTime
+  status    AttendanceStatus
+  markedBy  String
+  createdAt DateTime         @default(now())
+
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course         @relation(fields: [courseId], references: [id])
+
+  @@unique([studentId, courseId, date])
+}
+
+model Result {
+  id            String   @id @default(uuid())
+  studentId     String
+  courseId      String
+  examTerm      String
+  marksObtained Int
+  maxMarks      Int
+  grade         String?
+  publishedAt   DateTime @default(now())
+
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  course  Course         @relation(fields: [courseId], references: [id])
+}
+
+model Notice {
+  id          String        @id @default(uuid())
+  slug        String        @unique
+  category    String        @default("NOTICE") // NOTICE | TENDER | EVENT | CME | CAREER
+  titleEn     String
+  titleHi     String?
+  summaryEn   String?
+  summaryHi   String?
+  bodyEn      String
+  bodyHi      String?
+  documentKey String?
+  status      ContentStatus @default(DRAFT)
+  publishedAt DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model Page {
+  id        String        @id @default(uuid())
+  slug      String        @unique
+  titleEn   String
+  titleHi   String?
+  summaryEn String?
+  summaryHi String?
+  bodyEn    String
+  bodyHi    String?
+  status    ContentStatus @default(DRAFT)
+  version   Int           @default(1)
+  updatedBy String?
+  publishedAt DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  revisions ContentRevision[]
+}
+
+model Document {
+  id           String        @id @default(uuid())
+  titleEn      String
+  titleHi      String?
+  category     String        @default("GENERAL") // NCISM | SYLLABUS | APPROVAL | REPORT
+  storageKey   String
+  mimeType     String
+  sizeBytes    Int
+  isPublic     Boolean       @default(false)
+  effectiveDate DateTime?
+  status       ContentStatus @default(DRAFT)
+  version      Int           @default(1)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  revisions ContentRevision[]
+}
+
+model ContentRevision {
+  id           String   @id @default(uuid())
+  pageId       String?
+  documentId   String?
+  version      Int
+  snapshotJson Json
+  changedBy    String
+  createdAt    DateTime @default(now())
+
+  page     Page?     @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  document Document? @relation(fields: [documentId], references: [id], onDelete: Cascade)
+}
+
+model NcismDisclosure {
+  id            String        @id @default(uuid())
+  sectionKey    String        @unique
+  titleEn       String
+  titleHi       String?
+  contentEn     String
+  contentHi     String?
+  documentKey   String?
+  effectiveDate DateTime?
+  version       Int           @default(1)
+  status        ContentStatus @default(DRAFT)
+  verifiedChecklist Boolean   @default(false)
+  updatedAt     DateTime      @updatedAt
+}
+
+model AdmissionEnquiry {
+  id        String   @id @default(uuid())
+  fullName  String
+  phone     String
+  email     String?
+  neetScore Int?
+  state     String?
+  message   String?
+  status    String   @default("NEW")
+  createdAt DateTime @default(now())
+}
+
+// ---------- HOSPITAL & FREE TELECONSULTATION ----------
+model Slot {
+  id                 String   @id @default(uuid())
+  departmentId       String
+  doctorId           String
+  startsAt           DateTime
+  endsAt             DateTime
+  isTeleconsultation Boolean  @default(false)
+  isBooked           Boolean  @default(false)
+  feePaise           Int      @default(0) // 0 for free consultation
+  createdAt          DateTime @default(now())
+
+  department  Department   @relation(fields: [departmentId], references: [id])
+  doctor      DoctorProfile @relation(fields: [doctorId], references: [id])
+  appointment Appointment?
+}
+
+model Appointment {
+  id                 String            @id @default(uuid())
+  slotId             String            @unique
+  patientId          String
+  familyMemberId     String?
+  doctorId           String
+  reason             String?
+  isTeleconsultation Boolean           @default(false)
+  status             AppointmentStatus @default(BOOKED)
+  queueToken         Int?
+  feePaise           Int               @default(0)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  slot         Slot           @relation(fields: [slotId], references: [id])
+  patient      PatientProfile @relation(fields: [patientId], references: [id])
+  familyMember FamilyMember?  @relation(fields: [familyMemberId], references: [id])
+  doctor       DoctorProfile  @relation(fields: [doctorId], references: [id])
+  consultation Consultation?
+}
+
+model Consultation {
+  id                       String             @id @default(uuid())
+  appointmentId            String?            @unique
+  patientId                String
+  familyMemberId           String?
+  doctorId                 String?
+  consentId                String
+  feePaise                 Int                @default(0) // Always 0 — free consultation
+  status                   ConsultationStatus @default(INTAKE_SUBMITTED)
+  patientAgeYears          Int
+  guardianName             String?
+  guardianRelation         String?
+  symptomsEnc              String
+  medicalHistoryEnc        String?
+  allergiesEnc             String
+  currentMedicinesEnc      String
+  isPregnantOrBreastfeeding Boolean           @default(false)
+  emergencyTriaged         Boolean            @default(false)
+  declineReason            String?
+  livekitRoomName          String?
+  recordingEnabled         Boolean            @default(false) // Must remain false by default
+  createdAt                DateTime           @default(now())
+  updatedAt                DateTime           @updatedAt
+
+  appointment   Appointment?   @relation(fields: [appointmentId], references: [id])
+  patient       PatientProfile @relation(fields: [patientId], references: [id])
+  familyMember  FamilyMember?  @relation(fields: [familyMemberId], references: [id])
+  doctor        DoctorProfile? @relation(fields: [doctorId], references: [id])
+  clinicalNotes ClinicalNote[]
+  prescription  Prescription?
+}
+
+model ClinicalNote {
+  id             String   @id @default(uuid())
+  consultationId String
+  authorDoctorId String
+  subjectiveEnc  String
+  objectiveEnc   String?
+  assessmentEnc  String
+  planEnc        String
+  createdAt      DateTime @default(now())
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+}
+
+model Prescription {
+  id             String    @id @default(uuid())
+  consultationId String    @unique
+  patientId      String
+  doctorId       String
+  rxNumber       String    @unique
+  diagnosisEnc   String
+  adviceEnc      String?
+  followUpDate   DateTime?
+  signatureHash  String
+  qrToken        String    @unique
+  pdfStorageKey  String?
+  issuedAt       DateTime  @default(now())
+
+  consultation Consultation       @relation(fields: [consultationId], references: [id])
+  patient      PatientProfile     @relation(fields: [patientId], references: [id])
+  doctor       DoctorProfile      @relation(fields: [doctorId], references: [id])
+  items        PrescriptionItem[]
+  orders       Order[]
+}
+
+model PrescriptionItem {
+  id             String  @id @default(uuid())
+  prescriptionId String
+  productId      String?
+  medicineName   String
+  dosage         String
+  frequency      String
+  durationDays   Int
+  prescribedQty  Int
+  dispensedQty   Int     @default(0)
+  instructions   String?
+
+  prescription Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  product      Product?     @relation(fields: [productId], references: [id])
+}
+
+// ---------- PHARMACY & ORDERS ----------
+model Category {
+  id       String    @id @default(uuid())
+  slug     String    @unique
+  nameEn   String
+  nameHi   String?
+  products Product[]
+}
+
+model Product {
+  id                      String   @id @default(uuid())
+  categoryId              String
+  sku                     String   @unique
+  slug                    String   @unique
+  nameEn                  String
+  nameHi                  String?
+  ingredients             String
+  form                    String
+  packSize                String
+  manufacturer            String
+  manufacturingLicenceNo  String
+  mrpPaise                Int
+  sellingPricePaise       Int
+  hsnCode                 String?
+  gstBasisPoints          Int      @default(0) // Set by accountant
+  directions              String
+  cautions                String?
+  contraindications       String?
+  isScheduleE1            Boolean  @default(false)
+  requiresPrescription    Boolean  @default(true) // Defaults TRUE until pharmacist approves otherwise
+  copyApprovedByPharmacist Boolean @default(false)
+  approvedByUserId        String?
+  approvedAt              DateTime?
+  isPublished             Boolean  @default(false)
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+  deletedAt               DateTime?
+
+  category          Category           @relation(fields: [categoryId], references: [id])
+  batches           Batch[]
+  cartItems         CartItem[]
+  orderItems        OrderItem[]
+  prescriptionItems PrescriptionItem[]
+  adverseEvents     AdverseEvent[]
+}
+
+model Batch {
+  id            String    @id @default(uuid())
+  productId     String
+  batchNumber   String
+  expiryDate    DateTime
+  receivedQty   Int
+  availableQty  Int
+  lowStockLimit Int       @default(10)
+  isRecalled    Boolean   @default(false)
+  recallReason  String?
+  createdAt     DateTime  @default(now())
+
+  product    Product             @relation(fields: [productId], references: [id])
+  movements  InventoryMovement[]
+  orderItems OrderItem[]
+
+  @@unique([productId, batchNumber])
+  @@index([productId, expiryDate])
+}
+
+model InventoryMovement {
+  id          String                @id @default(uuid())
+  batchId     String
+  type        InventoryMovementType
+  quantity    Int
+  referenceId String?
+  reason      String?
+  actorUserId String?
+  createdAt   DateTime              @default(now())
+
+  batch Batch @relation(fields: [batchId], references: [id])
+}
+
+model Cart {
+  id        String     @id @default(uuid())
+  patientId String     @unique
+  updatedAt DateTime   @updatedAt
+  patient   PatientProfile @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  items     CartItem[]
+}
+
+model CartItem {
+  id        String  @id @default(uuid())
+  cartId    String
+  productId String
+  quantity  Int
+  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id])
+
+  @@unique([cartId, productId])
+}
+
+model Order {
+  id                      String        @id @default(uuid())
+  orderNumber             String        @unique
+  patientId               String
+  prescriptionId          String?
+  uploadedPrescriptionKey String?
+  status                  OrderStatus   @default(PENDING_RX_REVIEW)
+  paymentMethod           PaymentMethod @default(RAZORPAY)
+  subtotalPaise           Int
+  taxPaise                Int           @default(0)
+  shippingPaise           Int           @default(0)
+  discountPaise           Int           @default(0)
+  totalPaise              Int
+  shippingAddress         String
+  city                    String
+  state                   String
+  pincode                 String
+  rxReviewedByUserId      String?
+  rxReviewNote            String?
+  invoiceNumber           String?       @unique
+  couponCode              String?
+  createdAt               DateTime      @default(now())
+  updatedAt               DateTime      @updatedAt
+
+  patient      PatientProfile @relation(fields: [patientId], references: [id])
+  prescription Prescription?  @relation(fields: [prescriptionId], references: [id])
+  items        OrderItem[]
+  payments     Payment[]
+  refunds      Refund[]
+  shipments    Shipment[]
+}
+
+model OrderItem {
+  id             String  @id @default(uuid())
+  orderId        String
+  productId      String
+  batchId        String?
+  productName    String
+  quantity       Int
+  unitPricePaise Int
+  gstBasisPoints Int     @default(0)
+  hsnCode        String?
+  lineTotalPaise Int
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+  batch   Batch?  @relation(fields: [batchId], references: [id])
+}
+
+model Payment {
+  id                String        @id @default(uuid())
+  orderId           String
+  provider          String        @default("RAZORPAY")
+  providerOrderId   String?       @unique
+  providerPaymentId String?       @unique
+  webhookEventId    String?       @unique
+  amountPaise       Int
+  status            PaymentStatus @default(PENDING)
+  rawMetaJson       Json?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+model Refund {
+  id               String       @id @default(uuid())
+  orderId          String
+  providerRefundId String?      @unique
+  amountPaise      Int
+  reason           String
+  status           RefundStatus @default(INITIATED)
+  createdAt        DateTime     @default(now())
+
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+model Shipment {
+  id             String   @id @default(uuid())
+  orderId        String
+  courierName    String
+  trackingNumber String   @unique
+  trackingUrl    String?
+  status         String   @default("LABEL_CREATED")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  order Order @relation(fields: [orderId], references: [id])
+}
+
+model Coupon {
+  id            String    @id @default(uuid())
+  code          String    @unique
+  discountPercent Int?
+  discountPaise Int?
+  minOrderPaise Int       @default(0)
+  isActive      Boolean   @default(true)
+  expiresAt     DateTime?
+}
+
+model PincodeServiceability {
+  pincode      String  @id
+  city         String
+  state        String
+  serviceable  Boolean @default(true)
+  codAllowed   Boolean @default(false)
+  etaDays      Int     @default(5)
+}
+
+model AdverseEvent {
+  id              String          @id @default(uuid())
+  productId       String?
+  productName     String
+  batchNo         String?
+  reactionSummary String
+  severity        AdverseSeverity @default(MILD)
+  reporterContact String?
+  status          String          @default("SUBMITTED")
+  reviewedBy      String?
+  createdAt       DateTime        @default(now())
+
+  product Product? @relation(fields: [productId], references: [id])
+}
+
+// ---------- OPERATIONS ----------
+model Grievance {
+  id           String          @id @default(uuid())
+  ticketNo     String          @unique
+  userId       String?
+  committee    CommitteeType
+  subject      String
+  description  String
+  isAnonymous  Boolean         @default(false)
+  contactEmail String?
+  contactPhone String?
+  status       GrievanceStatus @default(OPEN)
+  resolution   String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+model Notification {
+  id        String    @id @default(uuid())
+  userId    String
+  channel   String    @default("IN_APP") // IN_APP | SMS | EMAIL | WHATSAPP | PUSH
+  title     String
+  body      String
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model NotificationTemplate {
+  id            String  @id @default(uuid())
+  code          String  @unique
+  channel       String
+  dltTemplateId String?
+  subject       String?
+  bodyEn        String
+  bodyHi        String?
+  isActive      Boolean @default(true)
+}
+
+model SiteSetting {
+  key         String   @id
+  value       String
+  description String?
+  updatedBy   String?
+  updatedAt   DateTime @updatedAt
+}
