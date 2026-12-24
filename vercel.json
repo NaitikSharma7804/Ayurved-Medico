@@ -12,7 +12,7 @@
       "root": "apps/api",
       "framework": "nestjs",
       "installCommand": "cd ../.. && pnpm install --no-frozen-lockfile",
-      "buildCommand": "cd ../.. && pnpm --filter @pamch/api prisma:generate && pnpm --filter @pamch/api... build"
+      "buildCommand": "cd ../.. && pnpm --filter @pamch/api prisma:generate && pnpm --filter @pamch/api exec prisma migrate deploy && pnpm --filter @pamch/api prisma:seed && pnpm --filter @pamch/api... build"
     }
   },
   "rewrites": [

@@ -3,6 +3,19 @@ import { PrismaClient } from '@prisma/client';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  constructor() {
+    const runtimeUrl = process.env.DATABASE_URL_POOLED || process.env.DATABASE_URL;
+    super(
+      runtimeUrl
+        ? {
+            datasources: {
+              db: { url: runtimeUrl },
+            },
+          }
+        : undefined,
+    );
+  }
+
   async onModuleInit() {
     if (process.env.NODE_ENV !== 'test') {
       try {

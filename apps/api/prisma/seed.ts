@@ -28,8 +28,11 @@ async function main() {
     });
   }
 
-  // Feature switches (set SEED_STORE_LIVE=true in dev to test live checkout immediately)
-  const storeLive = process.env.SEED_STORE_LIVE === 'true' ? 'true' : 'false';
+  // Feature switches (set SEED_STORE_LIVE=true or PHARMACY_STORE_LIVE=true to enable live checkout)
+  const storeLive =
+    process.env.SEED_STORE_LIVE === 'true' || process.env.PHARMACY_STORE_LIVE === 'true'
+      ? 'true'
+      : 'false';
   const settings = [
     { key: 'PHARMACY_STORE_LIVE', value: storeLive, description: 'Controls online pharmacy checkout availability' },
     { key: 'COD_ENABLED', value: 'true', description: 'Cash on delivery toggle' },
@@ -39,7 +42,7 @@ async function main() {
   for (const s of settings) {
     await prisma.siteSetting.upsert({
       where: { key: s.key },
-      update: s.key === 'PHARMACY_STORE_LIVE' && process.env.SEED_STORE_LIVE === 'true' ? { value: 'true' } : {},
+      update: s.key === 'PHARMACY_STORE_LIVE' && storeLive === 'true' ? { value: 'true' } : {},
       create: s,
     });
   }
@@ -538,6 +541,82 @@ async function main() {
       },
     });
     console.log(`Seeded dev-only doctor: ${docUser.email} (update name & reg no. in Admin before launch).`);
+  }
+
+  // Optional env-driven bootstrap accounts (never hardcode passwords in source code)
+  const argonOpts = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
+
+  if (process.env.SEED_ADMIN_EMAIL && process.env.SEED_ADMIN_PASSWORD) {
+    const email = process.env.SEED_ADMIN_EMAIL.trim().toLowerCase();
+    const passwordHash = await hash(process.env.SEED_ADMIN_PASSWORD, argonOpts);
+    const superAdminRole = await prisma.role.findUniqueOrThrow({ where: { code: 'SUPER_ADMIN' } });
+    const admin = await prisma.user.upsert({
+      where: { email },
+      update: { passwordHash, isActive: true, isEmailVerified: true, failedLoginAttempts: 0, lockedUntil: null },
+      create: { email, fullName: process.env.SEED_ADMIN_NAME || 'PAMCH Admin', passwordHash, isActive: true, isEmailVerified: true },
+    });
+    await prisma.userRole.deleteMany({ where: { userId: admin.id, roleId: { not: superAdminRole.id } } });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: admin.id, roleId: superAdminRole.id } },
+      update: {},
+      create: { userId: admin.id, roleId: superAdminRole.id },
+    });
+    console.log(`Seeded admin account: ${admin.email}`);
+  }
+
+  if (process.env.SEED_DOCTOR_EMAIL && process.env.SEED_DOCTOR_PASSWORD) {
+    const email = process.env.SEED_DOCTOR_EMAIL.trim().toLowerCase();
+    const passwordHash = await hash(process.env.SEED_DOCTOR_PASSWORD, argonOpts);
+    const doctorRole = await prisma.role.findUniqueOrThrow({ where: { code: 'DOCTOR' } });
+    const dept = await prisma.department.findFirstOrThrow({ where: { code: 'KAYACHIKITSA' } });
+    const docUser = await prisma.user.upsert({
+      where: { email },
+      update: { passwordHash, isActive: true, isEmailVerified: true, failedLoginAttempts: 0, lockedUntil: null },
+      create: { email, fullName: process.env.SEED_DOCTOR_NAME || 'Dr. Somya', passwordHash, isActive: true, isEmailVerified: true },
+    });
+    await prisma.userRole.deleteMany({ where: { userId: docUser.id, roleId: { not: doctorRole.id } } });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: docUser.id, roleId: doctorRole.id } },
+      update: {},
+      create: { userId: docUser.id, roleId: doctorRole.id },
+    });
+    await prisma.doctorProfile.upsert({
+      where: { userId: docUser.id },
+      update: { isVerifiedByAdmin: true },
+      create: {
+        userId: docUser.id,
+        departmentId: dept.id,
+        registrationNo: 'CONFIRM-IN-ADMIN',
+        qualification: 'BAMS (Update in Admin)',
+        experienceYears: 0,
+        isVerifiedByAdmin: true,
+        verifiedAt: new Date(),
+      },
+    });
+    console.log(`Seeded doctor account: ${docUser.email}`);
+  }
+
+  if (process.env.SEED_PATIENT_EMAIL && process.env.SEED_PATIENT_PASSWORD) {
+    const email = process.env.SEED_PATIENT_EMAIL.trim().toLowerCase();
+    const passwordHash = await hash(process.env.SEED_PATIENT_PASSWORD, argonOpts);
+    const patientRole = await prisma.role.findUniqueOrThrow({ where: { code: 'PATIENT' } });
+    const patUser = await prisma.user.upsert({
+      where: { email },
+      update: { passwordHash, isActive: true, isEmailVerified: true, failedLoginAttempts: 0, lockedUntil: null },
+      create: { email, fullName: process.env.SEED_PATIENT_NAME || 'Patient', passwordHash, isActive: true, isEmailVerified: true },
+    });
+    await prisma.userRole.deleteMany({ where: { userId: patUser.id, roleId: { not: patientRole.id } } });
+    await prisma.userRole.upsert({
+      where: { userId_roleId: { userId: patUser.id, roleId: patientRole.id } },
+      update: {},
+      create: { userId: patUser.id, roleId: patientRole.id },
+    });
+    await prisma.patientProfile.upsert({
+      where: { userId: patUser.id },
+      update: {},
+      create: { userId: patUser.id },
+    });
+    console.log(`Seeded patient account: ${patUser.email}`);
   }
 
   console.log('Seed completed safely.');
