@@ -220,7 +220,7 @@ function PortalInner() {
   <div style="max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:32px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:18px;">
       <div style="display:flex;align-items:center;gap:14px;">
-        <img src="${origin}/pamch-logo.png" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;border-radius:10px;" />
+        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;" />
         <div>
           <h1 style="margin:0;font-family:Georgia,serif;font-size:20px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
           <p style="margin:3px 0 0;font-size:12px;color:#647069;">Ayurvedic Pharmacy · ${escapeHtml(INSTITUTION_FACTS.address)}</p>
@@ -306,7 +306,7 @@ function PortalInner() {
   <div style="max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:32px;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:18px;">
       <div style="display:flex;align-items:center;gap:14px;">
-        <img src="${origin}/pamch-logo.png" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;border-radius:10px;" />
+        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;" />
         <div>
           <h1 style="margin:0;font-family:Georgia,serif;font-size:20px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
           <p style="margin:3px 0 0;font-size:12px;color:#647069;">Signed Ayurvedic e-Prescription (Telemedicine)</p>

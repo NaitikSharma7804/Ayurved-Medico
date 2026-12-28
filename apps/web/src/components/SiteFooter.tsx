@@ -18,13 +18,13 @@ export function SiteFooter() {
         <div className="space-y-3 md:col-span-2">
           <div className="flex items-center gap-3">
             <img
-              src="/pamch-logo.png"
-              alt="PAMCH official logo"
+              src="/pamch-logo.png?v=2"
+              alt="Punjab Ayurved College's Pharmacy logo"
               width={96}
               height={96}
               loading="lazy"
               decoding="async"
-              className="h-24 w-24 shrink-0 rounded-2xl bg-white object-contain p-0.5 shadow-md"
+              className="h-24 w-24 shrink-0 object-contain drop-shadow-md"
             />
             <div>
               <p className="font-serif text-lg font-semibold text-white">

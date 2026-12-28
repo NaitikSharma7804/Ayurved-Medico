@@ -1239,11 +1239,11 @@ export default function PharmacyPage() {
                   </div>
                   <div className="mt-3 flex items-center gap-3">
                     <img
-                      src="/pamch-logo.png"
-                      alt="PAMCH logo"
+                      src="/pamch-logo.png?v=2"
+                      alt="Punjab Ayurved College's Pharmacy logo"
                       width={68}
                       height={68}
-                      className="h-[68px] w-[68px] shrink-0 rounded-xl bg-white object-contain p-0.5 shadow"
+                      className="h-[68px] w-[68px] shrink-0 object-contain drop-shadow"
                     />
                     <div>
                       <p className="font-serif text-base font-bold leading-tight">

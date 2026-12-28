@@ -85,13 +85,13 @@ export function SiteHeader() {
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3">
         <Link href={isDoctor ? '/portal' : isAdmin ? '/admin' : '/'} className="flex items-center gap-3">
           <img
-            src="/pamch-logo.png"
-            alt="Punjab Ayurved Medical College and Hospital logo"
+            src="/pamch-logo.png?v=2"
+            alt="Punjab Ayurved College's Pharmacy logo"
             width={84}
             height={84}
             decoding="async"
             fetchPriority="high"
-            className="h-[84px] w-[84px] shrink-0 rounded-xl bg-white object-contain shadow-sm"
+            className="h-[84px] w-[84px] shrink-0 object-contain drop-shadow-sm"
           />
           <div className="leading-tight">
             <p className="font-serif text-sm font-bold text-forest-900 sm:text-base">

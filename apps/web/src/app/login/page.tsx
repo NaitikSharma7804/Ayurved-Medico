@@ -199,11 +199,11 @@ export default function LoginPage() {
     <div className="mx-auto max-w-lg space-y-6 px-4 py-12">
       <div className="text-center">
         <img
-          src="/pamch-logo.png"
-          alt="PAMCH official logo"
-          width={136}
-          height={136}
-          className="mx-auto mb-4 h-[136px] w-[136px] rounded-2xl border border-cream-300 bg-white object-contain p-1 shadow-md"
+          src="/pamch-logo.png?v=2"
+          alt="Punjab Ayurved College's Pharmacy logo"
+          width={140}
+          height={140}
+          className="mx-auto mb-4 h-[140px] w-[140px] object-contain drop-shadow-md"
         />
         <h1 className="font-serif text-3xl font-bold text-forest-900">
           {tab === 'register'
