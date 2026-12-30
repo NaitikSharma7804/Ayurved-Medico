@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional, Inject } from '@nestjs/common';
 import * as crypto from 'crypto';
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
 
@@ -9,9 +9,12 @@ export class CryptoService {
   private readonly encryptionKey: Buffer;
   private readonly rxSecret: string;
 
-  constructor() {
-    const keyHex =
-      process.env.APP_ENCRYPTION_KEY ||
+  static forSignaling() {
+    return new CryptoService(process.env.RTC_ENCRYPTION_KEY);
+  }
+
+  constructor(@Optional() @Inject('FIELD_ENCRYPTION_KEY') override?: string) {
+    const keyHex = override || process.env.APP_ENCRYPTION_KEY ||
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     const raw = Buffer.from(keyHex, 'hex');
     this.encryptionKey =

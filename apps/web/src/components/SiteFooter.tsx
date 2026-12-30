@@ -28,7 +28,7 @@ export function SiteFooter() {
             />
             <div>
               <p className="font-serif text-lg font-semibold text-white">
-                {INSTITUTION_FACTS.shortName} — Ayurvedic Teleconsultation &amp; Home Pharmacy
+                Punjab Ayurved College’s Pharmacy
               </p>
               <p className="text-sm text-cream-100/80">{INSTITUTION_FACTS.name}</p>
             </div>

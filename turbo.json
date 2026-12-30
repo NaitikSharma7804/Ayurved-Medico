@@ -1,5 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
+  "globalEnv": ["NEXT_PUBLIC_FIREBASE_*", "NEXT_PUBLIC_SMS_PROVIDER", "EXPO_PUBLIC_SMS_PROVIDER", "SMS_PROVIDER", "FIREBASE_PROJECT_ID", "FIREBASE_AUTH_EMULATOR_HOST"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],

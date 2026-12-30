@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
-import { emailLoginSchema, otpRequestSchema, otpVerifySchema } from '@pamch/schemas';
+import { emailLoginSchema, otpRequestSchema, createOtpVerifySchema } from '@pamch/schemas';
 import type { AuthenticatedUser } from '@pamch/shared-types';
 import { CurrentUser, Public, SkipCsrf } from '../../common/decorators';
 import { ZodValidationPipe } from '../../common/zod.pipe';
@@ -51,15 +51,21 @@ export class AuthController {
   @SkipCsrf()
   @Post('otp/verify')
   async verifyOtp(
-    @Body(new ZodValidationPipe(otpVerifySchema))
+    @Body(new ZodValidationPipe(createOtpVerifySchema(
+      process.env.NODE_ENV === 'development' && process.env.SMS_PROVIDER === 'firebase' &&
+      process.env.FIREBASE_TEST_PHONES === 'true',
+      process.env.SMS_PROVIDER === 'firebase' ? Number(process.env.CALL_TEST_EXPIRES) : 0
+    )))
     body: {
       phone: string;
-      code: string;
+      code?: string;
+      idToken?: string;
       fullName?: string;
       email?: string;
       ageYears?: number;
       city?: string;
-      password?: string;
+      state?: string;
+      district?: string;
       clientType: 'web' | 'mobile';
     },
     @Req() req: Request,
@@ -67,18 +73,21 @@ export class AuthController {
   ) {
     const bundle = await this.auth.verifyOtp(
       body.phone,
-      body.code,
+      body.code ?? '',
       body.clientType,
       {
         fullName: body.fullName,
         email: body.email,
         ageYears: body.ageYears,
         city: body.city,
-        password: body.password,
+        state: body.state,
+        district: body.district,
       },
       req.ip,
       req.headers['user-agent'],
+      body.idToken,
     );
+    if ('registrationRequired' in bundle) return bundle;
     if (body.clientType === 'web') {
       this.setAuthCookies(res, bundle);
       return { user: bundle.user, csrfToken: bundle.csrfToken };

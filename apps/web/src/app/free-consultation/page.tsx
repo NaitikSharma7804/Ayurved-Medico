@@ -1,5 +1,7 @@
 'use client';
 
+import { usePhoneOtp } from '@/components/PhoneOtp';
+import { PatientFields, patientDetails } from '@/components/PatientFields';
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -15,13 +17,14 @@ import {
 } from 'lucide-react';
 import { EMERGENCY_NUMBERS } from '@pamch/shared-types';
 import { useAuth } from '@/components/AuthProvider';
+import { startConsultationCall } from '@/lib/consultation-call';
 import { webApi } from '@/lib/api';
 
 interface VideoTokenPayload {
   provider: string;
   roomName: string;
   recordingEnabled: boolean;
-  sandboxNotice?: string;
+  iceServers: RTCIceServer[];
 }
 
 function FreeConsultationInner() {
@@ -37,6 +40,8 @@ function FreeConsultationInner() {
   const [phone, setPhone] = useState('+91');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const sms = usePhoneOtp();
   const [devOtp, setDevOtp] = useState('');
   const [authMsg, setAuthMsg] = useState('');
 
@@ -68,11 +73,13 @@ function FreeConsultationInner() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const pcRef = useRef<RTCPeerConnection | null>(null);
-  const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastSignalIdRef = useRef<number>(0);
+  const stopCall = useRef<(() => void) | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [needsPlay, setNeedsPlay] = useState(false);
+  const [callStatus,setCallStatus]=useState('');
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
+  const [callRoute,setCallRoute]=useState('');
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [mediaNote, setMediaNote] = useState('');
 
@@ -81,242 +88,126 @@ function FreeConsultationInner() {
   }, [authUser?.fullName]);
 
   useEffect(() => {
-    if (joinId) {
-      setSubmitting(true);
-      setError('');
-      webApi
-        .post<VideoTokenPayload>(`/consultations/${encodeURIComponent(joinId)}/video-token`)
-        .then((token) => {
+    if(!joinId || !authUser?.id) return;
+    let cancelled=false;
+    setSubmitting(true);
+    setError('');
+    webApi.post<VideoTokenPayload>(`/consultations/${encodeURIComponent(joinId)}/video-token`)
+      .then(token=>{
+        if(cancelled) return;
+        setConsultationId(joinId);
+        setVideoInfo(token);
+        setStage('video');
+      }).catch(err=>{
+        if(cancelled) return;
+        const message=err instanceof Error?err.message:'Could not join the call.';
+        if(message.toLowerCase().includes('ended')){
           setConsultationId(joinId);
-          setVideoInfo(token);
-          setStage('video');
-        })
-        .catch((err) => {
-          const msg =
-            err instanceof Error
-              ? err.message
-              : 'Unable to join video room. Please sign in and try again.';
-          if (msg.toLowerCase().includes('ended')) {
-            setConsultationId(joinId);
-            setStage('ended');
-          } else {
-            setError(msg);
-          }
-        })
-        .finally(() => setSubmitting(false));
-    }
+          setStage('ended');
+        }else setError(message);
+      }).finally(()=>{if(!cancelled)setSubmitting(false);});
+    return ()=>{cancelled=true;};
+  },[joinId,authUser?.id]);
 
-    return () => {
-      stopMedia();
-    };
-  }, [joinId]);
-
-  function stopMedia() {
-    if (pollTimerRef.current) {
-      clearInterval(pollTimerRef.current);
-      pollTimerRef.current = null;
-    }
-    if (pcRef.current) {
-      pcRef.current.close();
-      pcRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = null;
-    }
+  function stopMedia(){
+    stopCall.current?.();
+    stopCall.current=null;
+    streamRef.current?.getTracks().forEach(t=>t.stop());
+    streamRef.current=null;
+    if(videoRef.current)videoRef.current.srcObject=null;
+    if(remoteVideoRef.current)remoteVideoRef.current.srcObject=null;
+    setRemoteConnected(false);
     setCamOn(false);
     setMicOn(false);
-    setRemoteConnected(false);
+    setNeedsPlay(false);
   }
 
-  async function startCamera(): Promise<MediaStream | null> {
-    if (streamRef.current) return streamRef.current;
+  async function playRemote(){
+    const video=remoteVideoRef.current;
+    if(!video?.srcObject)return;
+    const source=video.srcObject;
+    video.muted=false;
+    try{
+      await video.play();
+      if(video.srcObject===source)setNeedsPlay(false);
+    }catch{
+      if(video.srcObject!==source)return;
+      setNeedsPlay(true);
+      video.muted=true;
+      await video.play().catch(()=>undefined);
+    }
+  }
+
+  useEffect(()=>{
+    if(stage!=='video'||!consultationId||!videoInfo||!authUser?.id)return;
+    let cancelled=false;
     setMediaNote('');
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+    setCallStatus('Allow camera and microphone access to join.');
+    async function connect(){
+      if(!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection==='undefined'){
+        setMediaNote('Open the secure HTTPS website in a browser with camera and microphone support.');
+        return;
       }
+      let local:MediaStream;
+      try{
+        local=await navigator.mediaDevices.getUserMedia({
+          video:{facingMode:'user',width:{ideal:640},height:{ideal:480},frameRate:{ideal:24}},
+          audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+        });
+      }catch{
+        if(!cancelled)setMediaNote('Allow camera and microphone access, close other apps using them, then tap Reconnect.');
+        return;
+      }
+      if(cancelled){local.getTracks().forEach(t=>t.stop());return;}
+      streamRef.current=local;
+      if(videoRef.current)videoRef.current.srcObject=local;
       setCamOn(true);
       setMicOn(true);
-      if (pcRef.current) {
-        const senders = pcRef.current.getSenders();
-        for (const track of stream.getTracks()) {
-          if (!senders.some((s) => s.track?.kind === track.kind)) {
-            pcRef.current.addTrack(track, stream);
+      setCallStatus('Joining the call…');
+      stopCall.current=startConsultationCall({
+        doctor:isDoctorViewer, local, iceServers:videoInfo!.iceServers,
+        sync:body=>webApi.post(`/consultations/${encodeURIComponent(consultationId!)}/rtc-signal`,body),
+        onStatus:setCallStatus, onRoute:setCallRoute,
+        onRemote:stream=>{
+          const video=remoteVideoRef.current;
+          if(!video || video.srcObject===stream)return;
+          video.srcObject=stream;
+          setRemoteConnected(!!stream);
+          if(stream)void playRemote();
+          else setNeedsPlay(false);
+        },
+        onEnd:replaced=>{
+          stopMedia();
+          if(replaced){
+            setCallStatus('This call was opened on another device.');
+            return;
           }
-        }
-      }
-      return stream;
-    } catch {
-      setMediaNote('Camera/microphone permission denied or unavailable on this device.');
-      return null;
-    }
-  }
-
-  // Real two-way WebRTC peer connection using API signaling (zero recording)
-  useEffect(() => {
-    if (stage !== 'video' || !consultationId || !authUser) return;
-    let cancelled = false;
-    lastSignalIdRef.current = 0;
-
-    const sendSignal = async (type: 'join' | 'offer' | 'answer' | 'ice' | 'bye', data?: unknown) => {
-      try {
-        await webApi.post(`/consultations/${encodeURIComponent(consultationId)}/rtc-signal`, {
-          type,
-          data,
-        });
-      } catch {
-        // transient network hiccup
-      }
-    };
-
-    const initRtc = async () => {
-      const stream = await startCamera();
-      if (cancelled) return;
-
-      const pc = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+          setStage('ended');
+          if(isDoctorViewer)router.push(`/portal?prescribe=${encodeURIComponent(consultationId!)}`);
+        },
       });
-      pcRef.current = pc;
-
-      if (stream) {
-        for (const track of stream.getTracks()) {
-          pc.addTrack(track, stream);
-        }
-      }
-
-      pc.ontrack = (event) => {
-        if (remoteVideoRef.current && event.streams[0]) {
-          remoteVideoRef.current.srcObject = event.streams[0];
-          setRemoteConnected(true);
-        }
-      };
-
-      pc.onconnectionstatechange = () => {
-        if (pc.connectionState === 'connected') {
-          setRemoteConnected(true);
-        } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
-          setRemoteConnected(false);
-        }
-      };
-
-      pc.onicecandidate = (event) => {
-        if (event.candidate) {
-          sendSignal('ice', event.candidate.toJSON());
-        }
-      };
-
-      const sendOffer = async () => {
-        try {
-          const offer = await pc.createOffer();
-          await pc.setLocalDescription(offer);
-          await sendSignal('offer', offer);
-        } catch {
-          // ignore if closed
-        }
-      };
-
-      if (isDoctorViewer) {
-        await sendOffer();
-      } else {
-        await sendSignal('join');
-      }
-
-      pollTimerRef.current = setInterval(async () => {
-        if (cancelled) return;
-        try {
-          const res = await webApi.get<{
-            signals: Array<{ id: number; type: string; data?: unknown }>;
-          }>(
-            `/consultations/${encodeURIComponent(consultationId)}/rtc-signal?after=${lastSignalIdRef.current}`,
-          );
-          for (const sig of res.signals) {
-            if (sig.id > lastSignalIdRef.current) lastSignalIdRef.current = sig.id;
-            if (sig.type === 'join' && isDoctorViewer) {
-              await sendOffer();
-            } else if (sig.type === 'offer' && !isDoctorViewer && sig.data) {
-              await pc.setRemoteDescription(new RTCSessionDescription(sig.data as RTCSessionDescriptionInit));
-              const answer = await pc.createAnswer();
-              await pc.setLocalDescription(answer);
-              await sendSignal('answer', answer);
-            } else if (sig.type === 'answer' && isDoctorViewer && sig.data) {
-              if (pc.signalingState === 'have-local-offer') {
-                await pc.setRemoteDescription(new RTCSessionDescription(sig.data as RTCSessionDescriptionInit));
-              }
-            } else if (sig.type === 'ice' && sig.data) {
-              try {
-                await pc.addIceCandidate(new RTCIceCandidate(sig.data as RTCIceCandidateInit));
-              } catch {
-                // ignore out-of-order candidate
-              }
-            } else if (sig.type === 'bye') {
-              stopMedia();
-              if (isDoctorViewer && consultationId) {
-                router.push(`/portal?prescribe=${encodeURIComponent(consultationId)}`);
-              } else {
-                setStage('ended');
-              }
-              return;
-            }
-          }
-        } catch {
-          // keep polling
-        }
-      }, 1000);
-    };
-
-    initRtc();
-
-    return () => {
-      cancelled = true;
-      if (pollTimerRef.current) {
-        clearInterval(pollTimerRef.current);
-        pollTimerRef.current = null;
-      }
-      if (pcRef.current) {
-        pcRef.current.close();
-        pcRef.current = null;
-      }
-    };
-  }, [stage, consultationId, authUser?.id, isDoctorViewer]);
-
-  function toggleCam() {
-    if (!streamRef.current) {
-      startCamera();
-      return;
     }
-    streamRef.current.getVideoTracks().forEach((t) => {
-      t.enabled = !camOn;
-    });
-    setCamOn((v) => !v);
+    void connect();
+    return ()=>{cancelled=true;stopMedia();};
+  },[stage,consultationId,authUser?.id,isDoctorViewer,videoInfo,retry,router]);
+
+  function toggleCam(){
+    if(!streamRef.current){setRetry(n=>n+1);return;}
+    streamRef.current.getVideoTracks().forEach(t=>{t.enabled=!camOn;});
+    setCamOn(!camOn);
   }
 
-  function toggleMic() {
-    if (!streamRef.current) {
-      startCamera();
-      return;
-    }
-    streamRef.current.getAudioTracks().forEach((t) => {
-      t.enabled = !micOn;
-    });
-    setMicOn((v) => !v);
+  function toggleMic(){
+    if(!streamRef.current){setRetry(n=>n+1);return;}
+    streamRef.current.getAudioTracks().forEach(t=>{t.enabled=!micOn;});
+    setMicOn(!micOn);
   }
 
   async function sendOtp(e: React.FormEvent) {
     e.preventDefault();
     setAuthMsg('');
     try {
-      const res = await webApi.post<{ message: string; devOtp?: string }>('/auth/otp/request', {
-        phone,
-      });
+      const res = await sms.request(phone);
       setOtpSent(true);
       setDevOtp(res.devOtp || '');
       setAuthMsg(res.message);
@@ -329,7 +220,8 @@ function FreeConsultationInner() {
     e.preventDefault();
     setAuthMsg('');
     try {
-      const res = await webApi.post<{
+      const res = await sms.verify<{
+        registrationRequired?: true;
         user: {
           id: string;
           email: string | null;
@@ -338,11 +230,13 @@ function FreeConsultationInner() {
           roles: ('PATIENT' | 'DOCTOR' | 'SUPER_ADMIN')[];
           mfaEnabled: boolean;
         };
-      }>('/auth/otp/verify', {
+      }>({
+        ...patientDetails(e.currentTarget),
         phone,
         code: otp,
         clientType: 'web',
       });
+      if (res.registrationRequired) { setRegistering(true); return; }
       setUserName(res.user.fullName);
       setAuthUser(res.user);
       setAuthMsg('');
@@ -445,7 +339,7 @@ function FreeConsultationInner() {
         <p className="text-sm text-ink-700">
           {isDoctorViewer
             ? 'Speak with your patient privately. Click End Call when done to go straight to Prescribe Medicines.'
-            : "Speak directly with a registered Ayurveda practitioner under India's Telemedicine Practice Guidelines. Complimentary consultation with no obligation to purchase medicines."}
+            : "Talk to an Ayurveda doctor by video from home. Describe your symptoms, show your reports and ask about your next steps. If the doctor prescribes medicine, you can find the prescription in your portal. The consultation is free and buying medicine is optional."}
         </p>
       </header>
 
@@ -478,7 +372,7 @@ function FreeConsultationInner() {
               <div className="flex items-center gap-2">
                 <span className="h-2.5 w-2.5 rounded-full bg-green-400" />
                 <span className="font-semibold">
-                  Room Ready · {videoInfo?.roomName || 'pamch-consult'}
+                  {remoteConnected && !callStatus ? (callRoute || 'Connected') : 'Video consultation'}
                 </span>
               </div>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1">
@@ -510,7 +404,7 @@ function FreeConsultationInner() {
                       {isDoctorViewer ? 'Patient' : 'Registered Ayurveda Practitioner'}
                     </p>
                     <p className="mt-1 text-xs text-cream-100/75">
-                      {isDoctorViewer ? 'Waiting for patient to join' : 'Waiting for doctor to join'}
+                      {callStatus}
                     </p>
                   </div>
                 )}
@@ -537,11 +431,15 @@ function FreeConsultationInner() {
               </div>
             </div>
 
+            {remoteConnected && callStatus && <p role="status" className="mt-3 text-center">{callStatus}</p>}
+            {needsPlay && <button type="button" onClick={playRemote} className="btn-saffron mx-auto mt-3 flex">Tap to hear the call</button>}
             {mediaNote && (
               <p className="mt-3 text-center text-xs text-saffron-100">{mediaNote}</p>
             )}
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              <button type="button" className="rounded-full bg-white/15 px-5 py-2.5 text-sm font-semibold"
+                onClick={()=>setRetry(n=>n+1)}>Reconnect</button>
               <button
                 type="button"
                 onClick={toggleCam}
@@ -562,12 +460,15 @@ function FreeConsultationInner() {
                 type="button"
                 onClick={async () => {
                   const activeId = consultationId;
-                  if (activeId) {
-                    await webApi
-                      .post(`/consultations/${encodeURIComponent(activeId)}/end`)
-                      .catch(() => undefined);
-                  }
                   stopMedia();
+                  if (activeId) {
+                    try {
+                      await webApi.post(`/consultations/${encodeURIComponent(activeId)}/end`);
+                    } catch {
+                      setMediaNote('Could not notify the other participant. Tap End Call again.');
+                      return;
+                    }
+                  }
                   if (isDoctorViewer && activeId) {
                     router.push(`/portal?prescribe=${encodeURIComponent(activeId)}`);
                   } else {
@@ -651,6 +552,7 @@ function FreeConsultationInner() {
           <h2 className="font-serif text-2xl font-bold text-forest-900">
             Doctor Consultation Desk
           </h2>
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           <p className="mx-auto max-w-md text-sm text-ink-700">
             Open your consultation queue to join waiting patients or issue signed e-prescriptions
             for completed calls.
@@ -669,13 +571,14 @@ function FreeConsultationInner() {
               </p>
             ) : !otpSent ? (
               <form onSubmit={sendOtp} className="flex flex-wrap items-end gap-3">
+                  {sms.notice}
                 <div className="min-w-[220px] flex-1">
                   <label className="block text-xs font-semibold text-forest-900">
-                    Step 1 — Sign In with Mobile OTP (required, no anonymous consults)
+                    Enter your mobile number to get a code by SMS
                   </label>
                   <input
                     required
-                    value={phone}
+                    type="tel" autoComplete="tel" aria-label="Mobile number" value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="+919876543210"
                     className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
@@ -685,6 +588,7 @@ function FreeConsultationInner() {
               </form>
             ) : (
               <form onSubmit={verifyOtp} className="flex flex-wrap items-end gap-3">
+                {registering && <PatientFields />}
                 <div className="min-w-[180px] flex-1">
                   <label className="block text-xs font-semibold text-forest-900">
                     Enter 6-Digit OTP {devOtp && <span className="text-saffron-700">(Sandbox OTP: {devOtp})</span>}
@@ -693,12 +597,16 @@ function FreeConsultationInner() {
                     required
                     maxLength={6}
                     pattern="\d{6}"
-                    value={otp}
+                    inputMode="numeric" autoComplete="one-time-code" value={otp}
                     onChange={(e) => setOtp(e.target.value)}
                     className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm tracking-widest"
                   />
                 </div>
                 <button type="submit" className="btn-primary">Verify OTP</button>
+              <button type="button" className="w-full text-left text-sm underline"
+                  onClick={() => { setOtpSent(false); setDevOtp(''); setOtp(''); }}>
+                  Change number or request another code
+                </button>
               </form>
             )}
             {authMsg && <p className="mt-2 text-xs text-forest-800">{authMsg}</p>}

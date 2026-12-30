@@ -1,5 +1,8 @@
+import { getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import {
   BadRequestException,
+  ServiceUnavailableException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
@@ -36,6 +39,9 @@ export class AuthService {
   ) {}
 
   async requestOtp(phone: string, ip?: string): Promise<{ message: string; devOtp?: string }> {
+    if (process.env.SMS_PROVIDER === 'firebase') {
+      throw new BadRequestException('Use Firebase phone verification.');
+    }
     this.rateLimit.check(`otp:ip:${ip || 'unknown'}`, 10, 300);
     this.rateLimit.check(`otp:phone:${phone}`, 5, 600);
 
@@ -57,7 +63,7 @@ export class AuthService {
     const code = this.crypto.generateNumericOtp(6);
     const codeHash = this.crypto.sha256(`${phone}:${code}`);
 
-    await this.prisma.otpChallenge.create({
+    const created = await this.prisma.otpChallenge.create({
       data: {
         phone,
         codeHash,
@@ -74,8 +80,39 @@ export class AuthService {
       metadata: { channel: 'SMS_DLT' },
     });
 
-    // Never expose OTP in production; only return in non-production sandbox mode for dev testing
-    const isSandbox = process.env.SMS_PROVIDER !== 'live' && process.env.NODE_ENV !== 'production';
+    const isSandbox =
+      process.env.SMS_PROVIDER === 'sandbox' && process.env.NODE_ENV !== 'production';
+    if (!isSandbox) {
+      const { SMS_GATEWAY_URL, SMS_GATEWAY_TOKEN, SMS_PROVIDER } = process.env;
+      try {
+        if (
+          SMS_PROVIDER !== 'live' ||
+          !SMS_GATEWAY_URL?.startsWith('https://') ||
+          !SMS_GATEWAY_TOKEN
+        )
+          throw new Error();
+        const response = await fetch(SMS_GATEWAY_URL, {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(8000),
+          headers: {
+            Authorization: 'Bearer ' + SMS_GATEWAY_TOKEN,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            phone,
+            code,
+            entityId: process.env.SMS_DLT_ENTITY_ID,
+            header: process.env.SMS_DLT_HEADER,
+            templateId: process.env.SMS_OTP_TEMPLATE_ID,
+          }),
+        });
+        if (!response.ok) throw new Error();
+      } catch {
+        await this.prisma.otpChallenge.delete({ where: { id: created.id } });
+        throw new ServiceUnavailableException('Could not send the SMS. Please try again later.');
+      }
+    }
     return {
       message: 'If the mobile number is valid, a 6-digit OTP has been sent.',
       ...(isSandbox ? { devOtp: code } : {}),
@@ -91,31 +128,113 @@ export class AuthService {
       email?: string;
       ageYears?: number;
       city?: string;
-      password?: string;
+      state?: string;
+      district?: string;
     },
     ip?: string,
     userAgent?: string,
-  ): Promise<TokenBundle> {
+    idToken?: string,
+  ): Promise<TokenBundle | { registrationRequired: true }> {
     this.rateLimit.check(`otp-verify:ip:${ip || 'unknown'}`, 20, 300);
 
-    const challenge = await this.prisma.otpChallenge.findFirst({
-      where: { phone, consumedAt: null },
-      orderBy: { createdAt: 'desc' },
-    });
-    if (!challenge || challenge.expiresAt < new Date()) {
-      throw new UnauthorizedException('OTP expired or not found');
-    }
-    if (challenge.attempts >= challenge.maxAttempts) {
-      throw new UnauthorizedException('Maximum OTP verification attempts exceeded');
-    }
-
-    const expectedHash = this.crypto.sha256(`${phone}:${code}`);
-    if (!this.crypto.timingSafeEqualHex(challenge.codeHash, expectedHash)) {
-      await this.prisma.otpChallenge.update({
-        where: { id: challenge.id },
-        data: { attempts: { increment: 1 } },
+    let claim: () => Promise<void>;
+    if (process.env.SMS_PROVIDER === 'firebase') {
+      const projectId = process.env.FIREBASE_PROJECT_ID;
+      if (process.env.NODE_ENV === 'production' && process.env.FIREBASE_AUTH_EMULATOR_HOST)
+        throw new ServiceUnavailableException('Invalid Firebase configuration.');
+      if (!projectId) throw new ServiceUnavailableException('Firebase project is missing.');
+      if (!idToken || code) throw new UnauthorizedException('Firebase verification required.');
+      const app =
+        getApps().find((item) => item.name === 'patient-phone') ??
+        initializeApp({ projectId }, 'patient-phone');
+      const token = await getAuth(app)
+        .verifyIdToken(idToken)
+        .catch(() => {
+          throw new UnauthorizedException('Verification failed. Request a new code.');
+        });
+      const age = Date.now() - token.auth_time * 1000;
+      if (
+        token.firebase?.sign_in_provider !== 'phone' ||
+        token.phone_number !== phone ||
+        token.aud !== projectId ||
+        !Number.isFinite(age) ||
+        age < -30000 ||
+        age > OTP_TTL_MS
+      ) {
+        throw new UnauthorizedException('Phone verification is invalid or expired.');
+      }
+      // All refreshed tokens from one phone sign-in share the same auth_time.
+      const id =
+        'firebase-' + this.crypto.sha256(JSON.stringify([projectId, token.uid, token.auth_time]));
+      claim = async () => {
+        const result = await this.prisma.otpChallenge.createMany({
+          data: [
+            {
+              id,
+              phone,
+              codeHash: id,
+              consumedAt: new Date(),
+              expiresAt: new Date(token.auth_time * 1000 + OTP_TTL_MS),
+            },
+          ],
+          skipDuplicates: true,
+        });
+        if (!result.count) throw new UnauthorizedException('Request a new OTP.');
+      };
+    } else {
+      if (idToken || !code) throw new UnauthorizedException('OTP required.');
+      const challenge = await this.prisma.otpChallenge.findFirst({
+        where: { phone },
+        orderBy: { createdAt: 'desc' },
       });
-      throw new UnauthorizedException('Invalid OTP code');
+      if (!challenge || challenge.consumedAt || challenge.expiresAt < new Date()) {
+        throw new UnauthorizedException('OTP expired or not found');
+      }
+      if (challenge.attempts >= challenge.maxAttempts) {
+        throw new UnauthorizedException('Maximum OTP verification attempts exceeded');
+      }
+
+      const expectedHash = this.crypto.sha256(`${phone}:${code}`);
+      if (!this.crypto.timingSafeEqualHex(challenge.codeHash, expectedHash)) {
+        await this.prisma.otpChallenge.update({
+          where: { id: challenge.id },
+          data: { attempts: { increment: 1 } },
+        });
+        throw new UnauthorizedException('Invalid OTP code');
+      }
+
+      claim = async () => {
+        const claimed = await this.prisma.otpChallenge.updateMany({
+          where: {
+            id: challenge.id,
+            consumedAt: null,
+            expiresAt: { gt: new Date() },
+            attempts: { lt: challenge.maxAttempts },
+          },
+          data: { consumedAt: new Date() },
+        });
+        if (!claimed.count) throw new UnauthorizedException('Request a new OTP.');
+      };
+    }
+    // Older registrations also accepted local numbers without the country code.
+    const matches = await this.prisma.user.findMany({
+      where: { phone: { in: phone.startsWith('+91') ? [phone, phone.slice(1), phone.slice(3)] : [phone] } },
+      include: { roles: { include: { role: true } }, doctorProfile: true },
+    });
+    if (matches.length > 1)
+      throw new ForbiddenException('Please contact support to verify this account.');
+    let user = matches[0];
+    if (
+      user &&
+      (!user.isActive ||
+        user.deletedAt ||
+        !user.roles.length ||
+        user.roles.some((r) => r.role.code !== 'PATIENT'))
+    ) {
+      throw new ForbiddenException('Patient sign-in unavailable. Staff must use Staff / Admin.');
+    }
+    if (!user && (!profile?.fullName || !profile.state || !profile.district || !profile.city)) {
+      return { registrationRequired: true };
     }
 
     const emailClean = profile?.email ? profile.email.trim().toLowerCase() : undefined;
@@ -123,26 +242,14 @@ export class AuthService {
       ? new Date(Date.UTC(new Date().getUTCFullYear() - profile.ageYears, 0, 1))
       : undefined;
 
-    if (emailClean) {
+    if (!user && emailClean) {
       const existingEmail = await this.prisma.user.findUnique({ where: { email: emailClean } });
       if (existingEmail && existingEmail.phone !== phone) {
-        throw new BadRequestException('An account with this email already exists. Please sign in.');
+        throw new BadRequestException('This email is already used. Try another or leave it blank.');
       }
     }
 
-    await this.prisma.otpChallenge.update({
-      where: { id: challenge.id },
-      data: { consumedAt: new Date() },
-    });
-
-    const passwordHash = profile?.password
-      ? await this.crypto.hashPassword(profile.password)
-      : undefined;
-
-    let user = await this.prisma.user.findUnique({
-      where: { phone },
-      include: { roles: { include: { role: true } }, doctorProfile: true },
-    });
+    await claim();
 
     if (!user) {
       const patientRole = await this.prisma.role.findUniqueOrThrow({ where: { code: 'PATIENT' } });
@@ -151,46 +258,19 @@ export class AuthService {
           phone,
           email: emailClean || null,
           fullName: profile?.fullName?.trim() || 'Patient',
-          passwordHash: passwordHash ?? null,
           isPhoneVerified: true,
           roles: { create: [{ roleId: patientRole.id }] },
           patientProfile: {
             create: {
-              city: profile?.city?.trim() || null,
+              state: profile?.state,
+              district: profile?.district,
+              city: profile?.city,
               dateOfBirth: dobFromAge ?? null,
             },
           },
         },
         include: { roles: { include: { role: true } }, doctorProfile: true },
       });
-    } else {
-      if (!user.isActive || user.deletedAt) {
-        throw new ForbiddenException('Account is deactivated');
-      }
-      // Update profile details if supplied during registration/completion
-      if (profile?.fullName || emailClean || passwordHash || profile?.city || dobFromAge) {
-        user = await this.prisma.user.update({
-          where: { id: user.id },
-          data: {
-            ...(profile?.fullName?.trim() ? { fullName: profile.fullName.trim() } : {}),
-            ...(emailClean ? { email: emailClean } : {}),
-            ...(passwordHash ? { passwordHash } : {}),
-            patientProfile: {
-              upsert: {
-                create: {
-                  city: profile?.city?.trim() || null,
-                  dateOfBirth: dobFromAge ?? null,
-                },
-                update: {
-                  ...(profile?.city?.trim() ? { city: profile.city.trim() } : {}),
-                  ...(dobFromAge ? { dateOfBirth: dobFromAge } : {}),
-                },
-              },
-            },
-          },
-          include: { roles: { include: { role: true } }, doctorProfile: true },
-        });
-      }
     }
 
     const bundle = await this.issueSessionTokens(user, clientType, ip, userAgent);
@@ -221,7 +301,13 @@ export class AuthService {
       include: { roles: { include: { role: true } }, doctorProfile: true, mfaRecoveryCodes: true },
     });
 
-    if (!user || !user.passwordHash || !user.isActive || user.deletedAt) {
+    if (
+      !user ||
+      !user.roles.some((r) => STAFF_ROLES.includes(r.role.code as RoleCode)) ||
+      !user.passwordHash ||
+      !user.isActive ||
+      user.deletedAt
+    ) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
@@ -296,7 +382,11 @@ export class AuthService {
    * Rotating refresh token with reuse detection:
    * Presenting an already-rotated token immediately revokes the ENTIRE session family.
    */
-  async rotateRefreshToken(rawToken: string, ip?: string, userAgent?: string): Promise<TokenBundle> {
+  async rotateRefreshToken(
+    rawToken: string,
+    ip?: string,
+    userAgent?: string,
+  ): Promise<TokenBundle> {
     const tokenHash = this.crypto.sha256(rawToken);
     const existing = await this.prisma.refreshToken.findUnique({
       where: { tokenHash },
@@ -372,7 +462,11 @@ export class AuthService {
   async setupMfa(userId: string) {
     const secret = this.crypto.generateTotpSecret();
     const recoveryCodes = Array.from({ length: 8 }, () =>
-      this.crypto.randomToken(6).toUpperCase().replace(/[^A-Z0-9]/g, 'X').slice(0, 10),
+      this.crypto
+        .randomToken(6)
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, 'X')
+        .slice(0, 10),
     );
     await this.prisma.user.update({
       where: { id: userId },

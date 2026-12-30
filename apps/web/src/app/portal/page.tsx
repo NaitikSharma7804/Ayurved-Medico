@@ -274,7 +274,7 @@ function PortalInner() {
     </div>
 
     <div style="margin-top:28px;border-top:1px solid #e5dac6;padding-top:12px;font-size:11px;color:#647069;text-align:center;">
-      Computer-generated receipt from PAMCH Ayurvedic Pharmacy. Thank you for trusting us.
+      Computer-generated receipt from Punjab Ayurved College’s Pharmacy. Thank you for trusting us.
     </div>
   </div>
   <script>window.onload = function(){ window.print(); };</script>

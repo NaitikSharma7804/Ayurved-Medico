@@ -13,6 +13,7 @@ export default function PrivacyPolicyPage() {
         <strong>DPDP Rules, 2025</strong> (core obligations commencing 13 May 2027), while meeting
         the <strong>IT Act SPDI Rules, 2011</strong> immediately.
       </p>
+      <p>When you request an SMS code through Firebase, Google receives and stores your mobile number for authentication and to prevent spam and abuse across Google services.</p>
       <h2 className="font-serif text-xl font-semibold text-forest-900">Purposes of Processing</h2>
       <ul className="list-disc space-y-1 pl-6">
         <li>Free teleconsultation and OPD appointment scheduling (purpose-specific consent)</li>

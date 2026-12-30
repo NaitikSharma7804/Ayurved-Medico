@@ -277,6 +277,7 @@ model AuditLog {
 
 // ---------- PROFILES ----------
 model PatientProfile {
+  district     String?
   id           String    @id @default(uuid())
   userId       String    @unique
   dateOfBirth  DateTime?
@@ -562,7 +563,28 @@ model Appointment {
   consultation Consultation?
 }
 
+// Isolated two-device diagnostics. No user or consultation foreign keys.
+model CallTestPeer {
+  role String @id
+  session String
+  signalEnc String?
+  updatedAt DateTime @updatedAt
+}
+
+model RtcPeer {
+  consultationId String
+  role String
+  session String
+  signalEnc String?
+  updatedAt DateTime @updatedAt
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@id([consultationId, role])
+  @@index([updatedAt])
+}
+
 model Consultation {
+  rtcPeers RtcPeer[]
   id                       String             @id @default(uuid())
   appointmentId            String?            @unique
   patientId                String

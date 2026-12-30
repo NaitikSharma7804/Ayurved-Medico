@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
   clinicalNoteSchema,
@@ -14,6 +14,12 @@ import { ConsultationsService, type IntakeInput } from './consultations.service'
 @Controller()
 export class ConsultationsController {
   constructor(private readonly consultations: ConsultationsService) {}
+
+  @Public()
+  @Post('call-test')
+  testCall(@Body() body: unknown) {
+    return this.consultations.testCall(body);
+  }
 
   @Roles('PATIENT', 'DOCTOR')
   @Get('consultations')
@@ -47,19 +53,9 @@ export class ConsultationsController {
   postRtcSignal(
     @Param('id') id: string,
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: { type: 'join' | 'offer' | 'answer' | 'ice' | 'bye'; data?: unknown },
+    @Body() body: unknown,
   ) {
     return this.consultations.postRtcSignal(id, user, body);
-  }
-
-  @Roles('PATIENT', 'DOCTOR')
-  @Get('consultations/:id/rtc-signal')
-  getRtcSignals(
-    @Param('id') id: string,
-    @CurrentUser() user: AuthenticatedUser,
-    @Query('after') after?: string,
-  ) {
-    return this.consultations.getRtcSignals(id, user, after ? Number(after) : 0);
   }
 
   @Roles('DOCTOR')

@@ -45,9 +45,9 @@ export default function HomePage() {
               Online Ayurvedic Video Consultation &amp; Medicines Delivered Home
             </h1>
             <p className="max-w-2xl text-base leading-relaxed text-cream-100/90">
-              Speak face-to-face with registered Ayurveda practitioners over secure video, receive
-              a signed QR-verified e-prescription, and order batch-tracked classical medicines
-              straight to your doorstep with Razorpay payments.
+              Talk to an Ayurveda doctor from home for free. Ask questions in a video call
+              and find any prescription in your patient portal. To order medicines, visit
+              Punjab Ayurved College’s Pharmacy and check delivery with your PIN code.
             </p>
             <div className="flex flex-wrap gap-3 pt-1">
               <Link href="/free-consultation" className="btn-saffron gap-2 !px-6 !py-3">

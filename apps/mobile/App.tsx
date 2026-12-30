@@ -14,18 +14,40 @@ import { colors } from '@pamch/design-tokens';
 import { EMERGENCY_NUMBERS, INSTITUTION_FACTS } from '@pamch/shared-types';
 import { clearTokens, mobileApi, saveTokens } from './src/api';
 
+import type { FirebaseAuthTypes } from '@react-native-firebase/auth';
+
+const firebaseEnabled = process.env.EXPO_PUBLIC_SMS_PROVIDER === 'firebase';
+
 type Tab = 'home' | 'consult' | 'rx' | 'orders' | 'settings';
 
 export default function App() {
   const [tab, setTab] = useState<Tab>('home');
   const [phone, setPhone] = useState('+91');
   const [otp, setOtp] = useState('');
+  const [registering, setRegistering] = useState(false);
+  const [details, setDetails] = useState({ fullName: '', state: '', district: '', city: '' });
   const [otpSent, setOtpSent] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
+  const confirmation = React.useRef<FirebaseAuthTypes.ConfirmationResult | null>(null);
+  const proof = React.useRef('');
+  const lastSent = React.useRef(0);
   async function requestOtp() {
     try {
+      if (firebaseEnabled) {
+        if (Date.now() - lastSent.current < 60000)
+          throw new Error('Please wait one minute before resending.');
+        const { default: auth } = await import('@react-native-firebase/auth');
+        const number = phone.replace(/[\s-]/g, '').replace(/^(?:\+?91|0)?([6-9]\d{9})$/, '+91$1');
+        if (!/^\+91[6-9]\d{9}$/.test(number)) throw new Error('Enter a 10-digit mobile number.');
+        proof.current = '';
+        confirmation.current = await auth().signInWithPhoneNumber(number);
+        lastSent.current = Date.now();
+        setOtpSent(true);
+        setStatusMsg('Enter your SMS code.');
+        return;
+      }
       const res = await mobileApi.post<{ message: string; devOtp?: string }>('/auth/otp/request', {
         phone,
       });
@@ -38,10 +60,34 @@ export default function App() {
 
   async function verifyOtp() {
     try {
-      const res = await mobileApi.post<{ accessToken: string; refreshToken: string }>(
-        '/auth/otp/verify',
-        { phone, code: otp, clientType: 'mobile' },
-      );
+      if (firebaseEnabled && !proof.current) {
+        const { default: auth } = await import('@react-native-firebase/auth');
+        const credential = await confirmation.current?.confirm(otp);
+        if (!credential) throw new Error('Request another code.');
+        try {
+          proof.current = await credential.user.getIdToken();
+        } finally {
+          await auth().signOut();
+        }
+      }
+      const res = await mobileApi.post<{
+        registrationRequired?: true;
+        accessToken: string;
+        refreshToken: string;
+      }>('/auth/otp/verify', {
+        ...(registering ? details : {}),
+        phone,
+        ...(firebaseEnabled ? { idToken: proof.current } : { code: otp }),
+        clientType: 'mobile',
+      });
+      if (res.registrationRequired) {
+        setRegistering(true);
+        setStatusMsg('First visit? Complete your details and verify again.');
+        return;
+      }
+      setRegistering(false);
+      proof.current = '';
+      confirmation.current = null;
       await saveTokens(res.accessToken, res.refreshToken);
       setSignedIn(true);
       setStatusMsg('Signed in securely using device keychain.');
@@ -103,6 +149,12 @@ export default function App() {
                   placeholder="+919876543210"
                   keyboardType="phone-pad"
                 />
+                {firebaseEnabled && (
+                  <Text>
+                    By requesting a code you agree that Google receives and stores your number for
+                    verification and abuse prevention. SMS charges may apply.
+                  </Text>
+                )}
                 <TouchableOpacity style={styles.btn} onPress={requestOtp}>
                   <Text style={styles.btnText}>Send 5-Min OTP</Text>
                 </TouchableOpacity>
@@ -117,6 +169,47 @@ export default function App() {
                   keyboardType="number-pad"
                   maxLength={6}
                 />
+                {registering &&
+                  (['fullName', 'state', 'district', 'city'] as const).map((field) => (
+                    <TextInput
+                      key={field}
+                      style={styles.input}
+                      value={details[field]}
+                      placeholder={
+                        {
+                          fullName: 'Full name',
+                          state: 'State',
+                          district: 'District',
+                          city: 'City, town or village',
+                        }[field]
+                      }
+                      editable={
+                        field === 'district'
+                          ? details.state.trim().length >= 2
+                          : field !== 'city' || details.district.trim().length >= 2
+                      }
+                      onChangeText={(value) =>
+                        setDetails({
+                          ...details,
+                          [field]: value,
+                          ...(field === 'state'
+                            ? { district: '', city: '' }
+                            : field === 'district'
+                              ? { city: '' }
+                              : {}),
+                        })
+                      }
+                    />
+                  ))}
+                <TouchableOpacity
+                  onPress={() => {
+                    setOtpSent(false);
+                    setOtp('');
+                    setRegistering(false);
+                  }}
+                >
+                  <Text>Change number or resend</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.btn} onPress={verifyOtp}>
                   <Text style={styles.btnText}>Verify & Sign In</Text>
                 </TouchableOpacity>

@@ -95,9 +95,9 @@ export function SiteHeader() {
           />
           <div className="leading-tight">
             <p className="font-serif text-sm font-bold text-forest-900 sm:text-base">
-              {t.brandName}
+              Punjab Ayurved College’s Pharmacy
             </p>
-            <p className="text-[11px] text-ink-500">{t.tagline}</p>
+            <p className="text-[11px] text-ink-500">{t.brandName}</p>
           </div>
         </Link>
 

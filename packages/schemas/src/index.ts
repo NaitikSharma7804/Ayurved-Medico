@@ -12,24 +12,31 @@ export const phoneSchema = z
   .trim()
   .regex(/^\+?[1-9]\d{9,14}$/, 'Enter a valid mobile number (e.g. +919876543210)');
 
+const otpPhone = (testPhones = false, testPatientUntil = 0) => z.string().transform(value => value.replace(/[\s-]/g, ''))
+  .transform(value => value.replace(/^(?:\+?91|0)?([6-9]\d{9})$/, '+91$1'))
+  .refine(number => /^\+91[6-9]\d{9}$/.test(number) ||
+    (number === '+16505550183' && Date.now() < testPatientUntil) ||
+    (testPhones &&
+      /^\+165055501\d{2}$/.test(number)), 'Enter a valid Indian mobile number');
+
 export const otpRequestSchema = z.object({
-  phone: phoneSchema,
+  phone: otpPhone(),
 });
 
-export const otpVerifySchema = z.object({
-  phone: phoneSchema,
-  code: z.string().trim().regex(/^\d{6}$/, 'OTP must be 6 digits'),
+export const createOtpVerifySchema = (testPhones = false, testPatientUntil = 0) => z.object({
+  phone: otpPhone(testPhones, testPatientUntil),
+  code: z.string().trim().regex(/^\d{6}$/, 'OTP must be 6 digits').optional(),
+  idToken: z.string().min(100).max(8192).optional(),
   fullName: z.string().trim().min(2).max(120).optional(),
   email: z.string().trim().email().toLowerCase().optional().or(z.literal('')),
   ageYears: z.coerce.number().int().min(1).max(120).optional(),
   city: z.string().trim().min(2).max(100).optional(),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters')
-    .max(128)
-    .optional(),
+  state: z.string().trim().min(2).max(100).optional(),
+  district: z.string().trim().min(2).max(100).optional(),
   clientType: z.enum(['web', 'mobile']).default('web'),
-});
+}).refine(data => Boolean(data.code) !== Boolean(data.idToken), 'Choose one verification method');
+
+export const otpVerifySchema = createOtpVerifySchema();
 
 export const emailLoginSchema = z.object({
   email: z.string().trim().email().toLowerCase(),

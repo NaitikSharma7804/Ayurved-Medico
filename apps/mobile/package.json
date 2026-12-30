@@ -14,6 +14,8 @@
     "@pamch/design-tokens": "workspace:*",
     "@pamch/i18n": "workspace:*",
     "@pamch/shared-types": "workspace:*",
+    "@react-native-firebase/app": "21",
+    "@react-native-firebase/auth": "21",
     "expo": "52.0.37",
     "expo-linking": "7.0.5",
     "expo-notifications": "0.29.13",

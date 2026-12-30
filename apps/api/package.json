@@ -27,6 +27,7 @@
     "@pamch/shared-types": "workspace:*",
     "@prisma/client": "6.3.1",
     "cookie-parser": "1.4.7",
+    "firebase-admin": "^13.10.0",
     "helmet": "8.0.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.1",
@@ -48,11 +49,20 @@
     "typescript": "5.7.3"
   },
   "jest": {
-    "moduleFileExtensions": ["js", "json", "ts"],
+    "moduleFileExtensions": [
+      "js",
+      "json",
+      "ts"
+    ],
     "rootDir": ".",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.ts$": ["ts-jest", { "tsconfig": "tsconfig.json" }]
+      "^.+\\.ts$": [
+        "ts-jest",
+        {
+          "tsconfig": "tsconfig.json"
+        }
+      ]
     },
     "collectCoverageFrom": [
       "src/**/*.service.ts",

@@ -41,7 +41,12 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
         allergiesEnc: crypto.encryptField('none'),
         currentMedicinesEnc: crypto.encryptField('none'),
         patient: { userId: 'pat-user', user: { fullName: 'Patient A' } },
-        doctor: { userId: 'doc-user', registrationNo: 'REG-1', qualification: 'BAMS', user: { fullName: 'Dr A' } },
+        doctor: {
+          userId: 'doc-user',
+          registrationNo: 'REG-1',
+          qualification: 'BAMS',
+          user: { fullName: 'Dr A' },
+        },
         clinicalNotes: [],
         prescription: null,
       }),
@@ -155,5 +160,88 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
     const svc = new ConsultationsService(makePrisma() as any, crypto, audit as any);
     const tok = await svc.issueVideoToken('cons-1', patientUser);
     expect(tok.recordingEnabled).toBe(false);
+  });
+
+  it('only lets a verified doctor claim an available room and rejects concurrent claims', async () => {
+    const doc: AuthenticatedUser = { ...patientUser, id: 'doc-user', roles: ['DOCTOR'] };
+    const consultation = {
+      findUnique: jest.fn().mockResolvedValue({ status: 'WAITING', doctorId: null }),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+    };
+    const svc = new ConsultationsService(makePrisma({ consultation }) as any, crypto, audit as any);
+    await expect(svc.issueVideoToken('cons-1', doc)).rejects.toThrow(ForbiddenException);
+    expect(consultation.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'cons-1',
+          OR: [{ doctorId: null }, { doctorId: 'doc-prof-1' }],
+        }),
+      }),
+    );
+    consultation.findUnique.mockResolvedValue({ status: 'COMPLETED', doctorId: 'doc-prof-1' });
+    await expect(svc.issueVideoToken('cons-1', doc)).rejects.toThrow('ended');
+    expect(consultation.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('targets call setup to the current session and ends polling after hangup', async () => {
+    const session = 'patient-session';
+    const state = { target: session, description: { type: 'offer', sdp: 'test' }, candidates: [] };
+    const room = {
+      status: 'ACTIVE',
+      patient: { userId: patientUser.id },
+      doctor: { userId: 'doc-user', isVerifiedByAdmin: true },
+      rtcPeers: [
+        { role: 'PATIENT', session, updatedAt: new Date() },
+        {
+          role: 'DOCTOR',
+          session: 'doctor-session',
+          updatedAt: new Date(),
+          signalEnc: crypto.encryptField(JSON.stringify(state)),
+        },
+      ],
+    };
+    const prisma = makePrisma({ consultation: { findUnique: jest.fn().mockResolvedValue(room) } });
+    const svc = new ConsultationsService(prisma as any, crypto, audit as any);
+    const sync = (body: object) => svc.postRtcSignal('cons-1', patientUser, body);
+    const first = await sync({ session });
+    expect(first.state).toEqual(state);
+    expect((await sync({ session, seen: first.version })).state).toBeNull();
+    expect(await sync({ session: 'old-session' })).toEqual({ replaced: true });
+    await expect(sync({ session, state })).rejects.toThrow(BadRequestException);
+    await expect(svc.postRtcSignal('cons-1', { ...patientUser, id: 'other' }, {})).rejects.toThrow(
+      ForbiddenException,
+    );
+    room.status = 'COMPLETED';
+    expect(await sync({ session })).toEqual({ ended: true });
+  });
+
+  it('supplies TURN over UDP and TLS without exposing the Metered API key', async () => {
+    const env = process.env;
+    process.env = {
+      ...env,
+      METERED_TURN_DOMAIN: 'example.metered.live',
+      METERED_TURN_API_KEY: 'test-key',
+    };
+    const relay = { username: 'temporary', credential: 'temporary-password' };
+    const fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(
+        Response.json([
+          { ...relay, urls: 'turn:relay.metered.ca:80' },
+          { ...relay, urls: 'turns:relay.metered.ca:443?transport=tcp' },
+          { ...relay, urls: 'https://invalid.example' },
+        ]),
+      )
+      .mockRejectedValueOnce(new Error('unavailable'));
+    try {
+      const service = new ConsultationsService(makePrisma() as any, crypto, audit as any);
+      const result = await service.issueVideoToken('cons-1', patientUser);
+      expect(result.iceServers).toHaveLength(3);
+      expect(JSON.stringify(result)).not.toContain('test-key');
+      expect((await service.issueVideoToken('cons-1', patientUser)).iceServers).toHaveLength(1);
+    } finally {
+      fetchMock.mockRestore();
+      process.env = env;
+    }
   });
 });

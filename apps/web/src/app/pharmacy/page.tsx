@@ -1,5 +1,7 @@
 'use client';
 
+import { usePhoneOtp } from '@/components/PhoneOtp';
+import { PatientFields, patientDetails } from '@/components/PatientFields';
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -101,6 +103,8 @@ export default function PharmacyPage() {
   const [otpPhone, setOtpPhone] = useState('+91');
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [registering, setRegistering] = useState(false);
+  const sms = usePhoneOtp();
   const [devOtp, setDevOtp] = useState('');
   const [authNote, setAuthNote] = useState('');
 
@@ -226,9 +230,7 @@ export default function PharmacyPage() {
     e.preventDefault();
     setAuthNote('');
     try {
-      const res = await webApi.post<{ message: string; devOtp?: string }>('/auth/otp/request', {
-        phone: otpPhone,
-      });
+      const res = await sms.request(otpPhone);
       setOtpSent(true);
       setDevOtp(res.devOtp || '');
       setAuthNote(res.message);
@@ -241,7 +243,8 @@ export default function PharmacyPage() {
     e.preventDefault();
     setAuthNote('');
     try {
-      const res = await webApi.post<{
+      const res = await sms.verify<{
+        registrationRequired?: true;
         user: {
           id: string;
           email: string | null;
@@ -250,11 +253,13 @@ export default function PharmacyPage() {
           roles: ('PATIENT' | 'DOCTOR' | 'SUPER_ADMIN')[];
           mfaEnabled: boolean;
         };
-      }>('/auth/otp/verify', {
+      }>({
+        ...patientDetails(e.currentTarget),
         phone: otpPhone,
         code: otpCode,
         clientType: 'web',
       });
+      if (res.registrationRequired) { setRegistering(true); return; }
       setUserName(res.user.fullName);
       setAuthUser(res.user);
       setAuthNote('');
@@ -344,7 +349,7 @@ export default function PharmacyPage() {
         key: rzp.keyId,
         amount: rzp.amountPaise,
         currency: rzp.currency,
-        name: 'PAMCH Ayurvedic Pharmacy',
+        name: 'Punjab Ayurved College’s Pharmacy',
         description: `Order ${rzp.orderNumber}`,
         order_id: rzp.razorpayOrderId,
         prefill: {
@@ -488,12 +493,13 @@ export default function PharmacyPage() {
             </span>
             <h1 className="font-serif text-3xl font-bold text-white sm:text-4xl">
               {locale === 'hi'
-                ? 'PAMCH आयुर्वेदिक फार्मेसी — होम डिलीवरी'
-                : 'Ayurvedic Medicines Delivered to Your Home'}
+                ? 'Punjab Ayurved College’s Pharmacy — होम डिलीवरी'
+                : 'Punjab Ayurved College’s Pharmacy'}
             </h1>
             <p className="text-sm leading-relaxed text-cream-100/85">
-              Authentic classical Ayurvedic formulations delivered safely with Razorpay online
-              payments, Cash on Delivery, and registered pharmacist verification.
+              Find the medicine on your prescription and check the pack size and price.
+              When ordering is available, add it to your cart, enter your PIN code to check
+              delivery to your village or town, and review the total before placing your order.
             </p>
           </div>
           {!isStaffNoCart && (
@@ -976,10 +982,11 @@ export default function PharmacyPage() {
                     <div className="card-surface space-y-2 p-4 text-xs">
                       <p className="font-semibold text-forest-900">Quick Mobile OTP Sign-In</p>
                       {!otpSent ? (
-                        <form onSubmit={requestCheckoutOtp} className="flex gap-2">
+                        <form onSubmit={requestCheckoutOtp} className="flex flex-wrap gap-2">
+                  {sms.notice}
                           <input
                             required
-                            value={otpPhone}
+                            type="tel" autoComplete="tel" aria-label="Mobile number" value={otpPhone}
                             onChange={(e) => setOtpPhone(e.target.value)}
                             className="flex-1 rounded border border-cream-300 px-2.5 py-1.5 text-xs"
                           />
@@ -988,19 +995,24 @@ export default function PharmacyPage() {
                           </button>
                         </form>
                       ) : (
-                        <form onSubmit={verifyCheckoutOtp} className="flex gap-2">
+                        <form onSubmit={verifyCheckoutOtp} className="flex flex-wrap gap-2">
+                {registering && <PatientFields />}
                           <input
                             required
                             maxLength={6}
                             placeholder={devOtp ? `OTP: ${devOtp}` : '6-digit OTP'}
-                            value={otpCode}
+                            inputMode="numeric" autoComplete="one-time-code" value={otpCode}
                             onChange={(e) => setOtpCode(e.target.value)}
                             className="flex-1 rounded border border-cream-300 px-2.5 py-1.5 text-xs"
                           />
                           <button type="submit" className="btn-primary !px-3 !py-1.5 !text-xs">
                             Verify
                           </button>
-                        </form>
+                        <button type="button" className="w-full text-left text-sm underline"
+                  onClick={() => { setOtpSent(false); setDevOtp(''); setOtpCode(''); }}>
+                  Change number or request another code
+                </button>
+              </form>
                       )}
                       {devOtp && <p className="text-saffron-700">Sandbox OTP: {devOtp}</p>}
                       {authNote && <p className="text-ink-500">{authNote}</p>}
@@ -1247,7 +1259,7 @@ export default function PharmacyPage() {
                     />
                     <div>
                       <p className="font-serif text-base font-bold leading-tight">
-                        PAMCH Ayurvedic Pharmacy
+                        Punjab Ayurved College’s Pharmacy
                       </p>
                       <p className="text-xs text-cream-100/80">Order {rzpModal.orderNumber}</p>
                     </div>

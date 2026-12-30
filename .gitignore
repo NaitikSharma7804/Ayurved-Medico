@@ -22,3 +22,6 @@ ios/
 .vercel/
 web_p.err
 web_p.out
+
+google-services.json
+GoogleService-Info.plist

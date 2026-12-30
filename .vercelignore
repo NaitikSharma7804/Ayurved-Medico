@@ -17,3 +17,7 @@ web_p.err
 web_p.out
 *.log
 *.tsbuildinfo
+
+**/.env*
+**/*.log
+scripts/

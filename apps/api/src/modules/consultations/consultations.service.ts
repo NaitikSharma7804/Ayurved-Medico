@@ -1,3 +1,5 @@
+import { createHmac } from 'node:crypto';
+import { z } from 'zod';
 import {
   BadRequestException,
   ForbiddenException,
@@ -30,19 +32,33 @@ export interface IntakeInput {
   consentId: string;
 }
 
-export interface RtcSignalMessage {
-  id: number;
-  fromRole: 'DOCTOR' | 'PATIENT';
-  type: 'join' | 'offer' | 'answer' | 'ice' | 'bye';
-  data?: unknown;
-  ts: number;
-}
+const rtcUpdate = z
+  .object({
+    seen: z.string().max(64).optional(),
+    session: z.string().min(8).max(80).optional(),
+    state: z
+      .object({
+        tls: z.boolean().optional(),
+        target: z.string().min(8).max(80),
+        description: z.object({ type: z.enum(['offer', 'answer']), sdp: z.string().max(48000) }),
+        candidates: z
+          .array(
+            z.object({
+              candidate: z.string().max(1500),
+              sdpMid: z.string().nullable().optional(),
+              sdpMLineIndex: z.number().int().nullable().optional(),
+              usernameFragment: z.string().nullable().optional(),
+            }),
+          )
+          .max(64),
+      })
+      .optional(),
+  })
+  .strict();
 
 @Injectable()
 export class ConsultationsService {
-  // Ephemeral in-memory WebRTC signaling buffer (no call media/recording stored; auto-pruned)
-  private readonly signalRooms = new Map<string, RtcSignalMessage[]>();
-  private signalSeq = 1;
+  private readonly signalCrypto = CryptoService.forSignaling();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -86,9 +102,9 @@ export class ConsultationsService {
         appointmentId: input.appointmentId ?? null,
         patientId: patient.id,
         familyMemberId: input.familyMemberId ?? null,
-        doctorId: hasEmergency ? null : input.doctorId ?? null,
+        doctorId: hasEmergency ? null : (input.doctorId ?? null),
         consentId: consent.id,
-        feePaise: 0, // Strictly free consultation — zero payment step
+        feePaise: 0, // Strictly free consultation â€” zero payment step
         status: hasEmergency ? 'EMERGENCY_STOPPED' : 'WAITING',
         patientAgeYears: input.patientAgeYears,
         guardianName: input.guardianName ?? null,
@@ -130,7 +146,7 @@ export class ConsultationsService {
       consultationId: consultation.id,
       status: consultation.status,
       recordingEnabled: false,
-      note: 'Free consultation (₹0). No medicine purchase is required.',
+      note: 'Free consultation (â‚¹0). No medicine purchase is required.',
     };
   }
 
@@ -299,41 +315,71 @@ export class ConsultationsService {
     };
   }
 
-  /**
-   * Generates a short-lived WebRTC/LiveKit room token metadata bundle.
-   * Recording is STRICTLY disabled by default.
-   */
   async issueVideoToken(id: string, user: AuthenticatedUser) {
-    const consult = await this.prisma.consultation.findUnique({
-      where: { id },
-      include: { patient: true, doctor: true },
-    });
-    if (!consult) throw new NotFoundException('Consultation not found');
-    const allowed =
-      consult.patient.userId === user.id ||
-      consult.doctor?.userId === user.id ||
-      (user.roles.includes('DOCTOR') && consult.doctorId === null && consult.status === 'WAITING');
-    if (!allowed) throw new ForbiddenException('Not authorized for this video room');
-    if (consult.emergencyTriaged) {
-      throw new BadRequestException('Emergency consultations cannot enter video room. Call 108/112.');
-    }
-    if (['COMPLETED', 'CANCELLED', 'DECLINED_REFER_OPD'].includes(consult.status)) {
+    // A direct Join link must claim the waiting consultation too.
+    if (user.roles.includes('DOCTOR')) await this.claimConsultation(id, user);
+    const consult = await this.authorizeVideoParticipant(id, user);
+    if (['COMPLETED', 'CANCELLED', 'DECLINED_REFER_OPD'].includes(consult.status))
       throw new BadRequestException('This consultation has already ended.');
-    }
-
     return {
-      provider: 'livekit',
-      url: process.env.LIVEKIT_URL || 'wss://livekit.example.invalid',
+      provider: 'webrtc',
       roomName: consult.livekitRoomName,
       recordingEnabled: false,
-      expiresInSeconds: 1800,
-      sandboxNotice:
-        !process.env.LIVEKIT_API_KEY
-          ? 'LiveKit sandbox placeholder — configure LIVEKIT_URL/API_KEY/SECRET for live WebRTC.'
-          : undefined,
-      // Signed token placeholder using SHA-256 HMAC when LIVEKIT_API_SECRET is configured
-      participantToken: this.crypto.randomToken(24),
+      iceServers: await this.callServers(),
     };
+  }
+
+  private async callServers() {
+    const servers: Array<{ urls: string | string[]; username?: string; credential?: string }> = [
+      { urls: 'stun:stun.l.google.com:19302' },
+    ];
+    const urls = (process.env.TURN_URLS || '')
+      .split(',')
+      .map((url) => url.trim())
+      .filter((url) => /^turns?:/.test(url));
+    const secret = process.env.TURN_SHARED_SECRET;
+    if (urls.length && secret) {
+      const username = Math.floor(Date.now() / 1000 + 7200) + ':' + this.crypto.randomToken(12);
+      servers.push({
+        urls,
+        username,
+        credential: createHmac('sha1', secret).update(username).digest('base64'),
+      });
+    } else if (urls.length && process.env.TURN_USERNAME && process.env.TURN_PASSWORD) {
+      servers.push({
+        urls,
+        username: process.env.TURN_USERNAME,
+        credential: process.env.TURN_PASSWORD,
+      });
+    }
+
+    const host = process.env.METERED_TURN_DOMAIN;
+    const key = process.env.METERED_TURN_API_KEY;
+    if (host && key && /^[a-z0-9-]+\.metered\.live$/i.test(host)) {
+      // Only the credential-scoped key is accepted here. Never forward it to the browser.
+      try {
+        const url = new URL('https://' + host + '/api/v1/turn/credentials');
+        url.searchParams.set('apiKey', key);
+        const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(4500) });
+        if (response.ok) {
+          const data: unknown = await response.json();
+          if (Array.isArray(data))
+            for (const row of data.slice(0, 16)) {
+              const parsed = z
+                .object({
+                  urls: z.string().regex(/^turns?:[a-z0-9.-]+:\d+(?:\?transport=(?:udp|tcp))?$/i),
+                  username: z.string().min(1),
+                  credential: z.string().min(1),
+                })
+                .safeParse(row);
+              if (parsed.success) servers.push(parsed.data);
+            }
+        }
+      } catch {
+        // A relay outage must not prevent direct WebRTC or a second configured relay.
+      }
+    }
+    return servers;
   }
 
   async addClinicalNote(
@@ -377,7 +423,7 @@ export class ConsultationsService {
     }
     const updated = await this.prisma.consultation.update({
       where: { id },
-      data: { status: 'DECLINED_REFER_OPD', declineReason: reason },
+      data: { status: 'DECLINED_REFER_OPD', declineReason: reason, rtcPeers: { deleteMany: {} } },
     });
     await this.audit.log({
       actorUserId: user.id,
@@ -461,7 +507,7 @@ export class ConsultationsService {
 
     await this.prisma.consultation.update({
       where: { id: consult.id },
-      data: { status: 'COMPLETED' },
+      data: { status: 'COMPLETED', rtcPeers: { deleteMany: {} } },
     });
 
     await this.audit.log({
@@ -492,7 +538,13 @@ export class ConsultationsService {
     const rx = await this.prisma.prescription.findUnique({
       where: { qrToken },
       include: {
-        doctor: { select: { registrationNo: true, qualification: true, user: { select: { fullName: true } } } },
+        doctor: {
+          select: {
+            registrationNo: true,
+            qualification: true,
+            user: { select: { fullName: true } },
+          },
+        },
         items: { select: { medicineName: true, dosage: true, prescribedQty: true } },
       },
     });
@@ -553,7 +605,13 @@ export class ConsultationsService {
         rxNumber: true,
         qrToken: true,
         issuedAt: true,
-        doctor: { select: { registrationNo: true, qualification: true, user: { select: { fullName: true } } } },
+        doctor: {
+          select: {
+            registrationNo: true,
+            qualification: true,
+            user: { select: { fullName: true } },
+          },
+        },
         items: true,
       },
       orderBy: { issuedAt: 'desc' },
@@ -567,11 +625,24 @@ export class ConsultationsService {
     if (consult.doctorId && consult.doctorId !== doctor.id) {
       throw new ForbiddenException('This consultation is already assigned to another doctor');
     }
-    const updated = await this.prisma.consultation.update({
-      where: { id },
+    if (consult.emergencyTriaged || !['WAITING', 'ACTIVE'].includes(consult.status))
+      throw new BadRequestException('This consultation has already ended.');
+    const claimed = await this.prisma.consultation.updateMany({
+      where: {
+        id,
+        status: { in: ['WAITING', 'ACTIVE'] },
+        emergencyTriaged: false,
+        OR: [{ doctorId: null }, { doctorId: doctor.id }],
+      },
       data: { doctorId: doctor.id, status: 'ACTIVE' },
-      select: { id: true, status: true, doctorId: true, livekitRoomName: true },
     });
+    if (!claimed.count) throw new ForbiddenException('Consultation no longer available.');
+    const updated = {
+      id,
+      doctorId: doctor.id,
+      status: 'ACTIVE',
+      livekitRoomName: consult.livekitRoomName,
+    };
     await this.audit.log({
       actorUserId: user.id,
       actorRoles: user.roles,
@@ -582,51 +653,147 @@ export class ConsultationsService {
     return updated;
   }
 
-  async postRtcSignal(
-    id: string,
-    user: AuthenticatedUser,
-    input: { type: 'join' | 'offer' | 'answer' | 'ice' | 'bye'; data?: unknown },
-  ) {
-    const consult = await this.authorizeVideoParticipant(id, user);
-    const room = consult.livekitRoomName || `room-${consult.id}`;
-    const role: 'DOCTOR' | 'PATIENT' = user.roles.includes('DOCTOR') ? 'DOCTOR' : 'PATIENT';
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    const list = (this.signalRooms.get(room) || []).filter((m) => m.ts > cutoff);
-
-    const msg: RtcSignalMessage = {
-      id: this.signalSeq++,
-      fromRole: role,
-      type: input.type,
-      data: input.data,
-      ts: Date.now(),
+  // Each participant publishes one encrypted snapshot. Retries are idempotent and
+  // different API replicas can serve consecutive polls without losing candidates.
+  // Expiring invitation for a single diagnostic room. No patient or staff session is issued.
+  async testCall(input: unknown) {
+    const parsed = z
+      .object({
+        code: z.string().max(80),
+        role: z.enum(['DOCTOR', 'PATIENT']),
+        action: z.enum(['start', 'sync', 'end']),
+        update: rtcUpdate.optional(),
+      })
+      .safeParse(input);
+    const hash = process.env.CALL_TEST_CODE_HASH;
+    const expires = Number(process.env.CALL_TEST_EXPIRES);
+    if (
+      !parsed.success ||
+      !hash ||
+      !(expires > Date.now()) ||
+      !this.crypto.timingSafeEqualHex(hash, this.crypto.sha256(parsed.data.code))
+    )
+      throw new ForbiddenException('Invalid or expired test code.');
+    const { role, action, update } = parsed.data;
+    const store = this.prisma.callTestPeer;
+    if (action === 'start') {
+      const iceServers = await this.callServers();
+      if (!iceServers.some((s) => s.credential))
+        throw new BadRequestException('Relay unavailable. Please try again.');
+      return { iceServers };
+    }
+    if (action === 'end') {
+      if (update?.session) await store.deleteMany({ where: { role, session: update.session } });
+      return { ended: true };
+    }
+    const { session, state, seen } = update || {};
+    if (state && (!session || state.description.type !== (role === 'DOCTOR' ? 'offer' : 'answer')))
+      throw new BadRequestException('Invalid call description');
+    const current = session || this.crypto.randomToken(18);
+    if (!session) {
+      await store.upsert({
+        where: { role },
+        create: { role, session: current },
+        update: { session: current, signalEnc: null },
+      });
+    } else {
+      const updated = await store.updateMany({
+        where: { role, session },
+        data: {
+          updatedAt: new Date(),
+          ...(state ? { signalEnc: this.signalCrypto.encryptField(JSON.stringify(state)) } : {}),
+        },
+      });
+      if (!updated.count) return { replaced: true };
+    }
+    const peer = await store.findUnique({
+      where: { role: role === 'DOCTOR' ? 'PATIENT' : 'DOCTOR' },
+    });
+    if (!peer || Date.now() - peer.updatedAt.getTime() > 20000) return { session: current };
+    const version = peer.signalEnc ? this.crypto.sha256(peer.signalEnc) : undefined;
+    const remote =
+      peer.signalEnc && version !== seen
+        ? JSON.parse(this.signalCrypto.decryptField(peer.signalEnc))
+        : null;
+    return {
+      session: current,
+      peer: peer.session,
+      version,
+      state: remote?.target === current ? remote : null,
     };
-    list.push(msg);
-    this.signalRooms.set(room, list.slice(-100));
-    return { ok: true, id: msg.id };
   }
 
-  async getRtcSignals(id: string, user: AuthenticatedUser, afterId: number) {
+  async postRtcSignal(id: string, user: AuthenticatedUser, input: unknown) {
+    const parsed = rtcUpdate.safeParse(input);
+    if (!parsed.success) throw new BadRequestException('Invalid call update');
+    const { session, state } = parsed.data;
     const consult = await this.authorizeVideoParticipant(id, user);
-    const room = consult.livekitRoomName || `room-${consult.id}`;
-    const role: 'DOCTOR' | 'PATIENT' = user.roles.includes('DOCTOR') ? 'DOCTOR' : 'PATIENT';
-    const cutoff = Date.now() - 30 * 60 * 1000;
-    const list = (this.signalRooms.get(room) || []).filter((m) => m.ts > cutoff);
-    this.signalRooms.set(room, list);
+    if (!['WAITING', 'ACTIVE'].includes(consult.status)) return { ended: true };
+    const role = consult.patient.userId === user.id ? 'PATIENT' : 'DOCTOR';
+    if (state && (!session || state.description.type !== (role === 'DOCTOR' ? 'offer' : 'answer')))
+      throw new BadRequestException('Invalid call description');
+    const key = { consultationId: id, role };
+    const current = session || this.crypto.randomToken(18);
+    if (!session) {
+      await this.prisma.rtcPeer.deleteMany({
+        where: { updatedAt: { lt: new Date(Date.now() - 120000) } },
+      });
+      await this.prisma.rtcPeer.upsert({
+        where: { consultationId_role: key },
+        create: { ...key, session: current },
+        update: { session: current, signalEnc: null },
+      });
+    } else {
+      const own = consult.rtcPeers.find((p) => p.role === role);
+      if (!own || own.session !== session) return { replaced: true };
+      if (state || Date.now() - own.updatedAt.getTime() > 10000) {
+        const written = await this.prisma.rtcPeer.updateMany({
+          where: { ...key, session },
+          data: {
+            updatedAt: new Date(),
+            ...(state ? { signalEnc: this.signalCrypto.encryptField(JSON.stringify(state)) } : {}),
+          },
+        });
+        if (!written.count) return { replaced: true };
+      }
+    }
+    const peer = consult.rtcPeers.find(
+      (p) => p.role !== role && Date.now() - p.updatedAt.getTime() < 45000,
+    );
+    // Suppress unchanged SDP on slow connections, including heartbeat updates.
+    const version = peer?.signalEnc ? this.crypto.sha256(peer.signalEnc) : undefined;
+    const remote =
+      peer?.signalEnc && version !== parsed.data.seen
+        ? JSON.parse(this.signalCrypto.decryptField(peer.signalEnc))
+        : null;
     return {
-      signals: list.filter((m) => m.id > afterId && m.fromRole !== role),
+      session: current,
+      peer: peer?.session,
+      version,
+      state: remote?.target === current ? remote : null,
     };
   }
 
   private async authorizeVideoParticipant(id: string, user: AuthenticatedUser) {
     const consult = await this.prisma.consultation.findUnique({
       where: { id },
-      include: { patient: true, doctor: true },
+      select: {
+        id: true,
+        status: true,
+        emergencyTriaged: true,
+        doctorId: true,
+        livekitRoomName: true,
+        patient: { select: { userId: true } },
+        doctor: { select: { userId: true, isVerifiedByAdmin: true } },
+        rtcPeers: true,
+      },
     });
     if (!consult) throw new NotFoundException('Consultation not found');
     const allowed =
       consult.patient.userId === user.id ||
-      consult.doctor?.userId === user.id ||
-      (user.roles.includes('DOCTOR') && consult.doctorId === null && consult.status === 'WAITING');
+      (user.roles.includes('DOCTOR') &&
+        consult.doctor?.userId === user.id &&
+        consult.doctor.isVerifiedByAdmin);
     if (!allowed) throw new ForbiddenException('Not authorized for this video room');
     if (consult.emergencyTriaged) {
       throw new BadRequestException('Emergency consultations cannot enter video room.');
@@ -635,28 +802,12 @@ export class ConsultationsService {
   }
 
   async endConsultation(id: string, user: AuthenticatedUser) {
-    const consult = await this.authorizeVideoParticipant(id, user);
-    let assignedDoctorId = consult.doctorId;
-    if (user.roles.includes('DOCTOR') && !assignedDoctorId) {
-      const doctor = await this.requireVerifiedDoctor(user.id);
-      assignedDoctorId = doctor.id;
-    }
-
+    await this.authorizeVideoParticipant(id, user);
     const updated = await this.prisma.consultation.update({
       where: { id },
-      data: {
-        status: 'COMPLETED',
-        ...(assignedDoctorId ? { doctorId: assignedDoctorId } : {}),
-      },
+      data: { status: 'COMPLETED', rtcPeers: { deleteMany: {} } },
       select: { id: true, status: true, doctorId: true },
     });
-
-    // Notify peer via bye signal before pruning stale messages shortly after
-    const room = consult.livekitRoomName || `room-${consult.id}`;
-    const role: 'DOCTOR' | 'PATIENT' = user.roles.includes('DOCTOR') ? 'DOCTOR' : 'PATIENT';
-    const list = this.signalRooms.get(room) || [];
-    list.push({ id: this.signalSeq++, fromRole: role, type: 'bye', ts: Date.now() });
-    this.signalRooms.set(room, list.slice(-20));
 
     await this.audit.log({
       actorUserId: user.id,
