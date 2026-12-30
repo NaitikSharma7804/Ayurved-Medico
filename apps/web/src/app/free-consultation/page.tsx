@@ -1,5 +1,6 @@
 'use client';
 
+import { ConsultationIntake, DoctorIntake, type Intake } from '@/components/ConsultationIntake';
 import { usePhoneOtp } from '@/components/PhoneOtp';
 import { PatientFields, patientDetails } from '@/components/PatientFields';
 import React, { Suspense, useEffect, useRef, useState } from 'react';
@@ -44,24 +45,6 @@ function FreeConsultationInner() {
   const sms = usePhoneOtp();
   const [devOtp, setDevOtp] = useState('');
   const [authMsg, setAuthMsg] = useState('');
-
-  const [form, setForm] = useState({
-    patientAgeYears: 30,
-    guardianName: '',
-    guardianRelation: '',
-    patientIdentityConfirmed: false,
-    consentAccepted: false,
-    symptoms: '',
-    medicalHistory: '',
-    allergies: '',
-    currentMedicines: '',
-    isPregnantOrBreastfeeding: false,
-    emergencyChestPain: false,
-    emergencyBreathingDifficulty: false,
-    emergencySevereBleeding: false,
-    emergencyUnconsciousOrStroke: false,
-    emergencySuicidalThoughts: false,
-  });
 
   const [stage, setStage] = useState<'intake' | 'emergency' | 'video' | 'ended'>('intake');
   const [error, setError] = useState('');
@@ -245,38 +228,9 @@ function FreeConsultationInner() {
     }
   }
 
-  const hasEmergency =
-    form.emergencyChestPain ||
-    form.emergencyBreathingDifficulty ||
-    form.emergencySevereBleeding ||
-    form.emergencyUnconsciousOrStroke ||
-    form.emergencySuicidalThoughts;
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleSubmit(form: Intake) {
+    if (!authUser?.id || submitting) return;
     setError('');
-
-    if (hasEmergency) {
-      setStage('emergency');
-      return;
-    }
-    if (!userName) {
-      setError('Please sign in with your mobile OTP above before starting the video call.');
-      return;
-    }
-    if (!form.consentAccepted) {
-      setError('Explicit teleconsultation consent is required before proceeding.');
-      return;
-    }
-    if (!form.patientIdentityConfirmed) {
-      setError('Please confirm patient identity and age (no anonymous consultations).');
-      return;
-    }
-    if (form.patientAgeYears < 18 && (!form.guardianName.trim() || !form.guardianRelation.trim())) {
-      setError('Guardian name and relation are mandatory for patients under 18 years old.');
-      return;
-    }
-
     setSubmitting(true);
     try {
       const consent = await webApi.post<{ id: string }>('/privacy/consents', {
@@ -290,20 +244,14 @@ function FreeConsultationInner() {
       const created = await webApi.post<{ outcome: string; consultationId: string }>(
         '/consultations/intake',
         {
-          symptoms: form.symptoms,
-          medicalHistory: form.medicalHistory,
-          allergies: form.allergies || 'None reported',
-          currentMedicines: form.currentMedicines || 'None reported',
-          isPregnantOrBreastfeeding: form.isPregnantOrBreastfeeding,
-          patientAgeYears: form.patientAgeYears,
+          ...form,
           patientIdentityConfirmed: true,
-          guardianName: form.patientAgeYears < 18 ? form.guardianName : undefined,
-          guardianRelation: form.patientAgeYears < 18 ? form.guardianRelation : undefined,
-          emergencyChestPain: form.emergencyChestPain,
-          emergencyBreathingDifficulty: form.emergencyBreathingDifficulty,
-          emergencySevereBleeding: form.emergencySevereBleeding,
-          emergencyUnconsciousOrStroke: form.emergencyUnconsciousOrStroke,
-          emergencySuicidalThoughts: form.emergencySuicidalThoughts,
+          // The form permits submission only after an explicit "None of these".
+          emergencyChestPain: false,
+          emergencyBreathingDifficulty: false,
+          emergencySevereBleeding: false,
+          emergencyUnconsciousOrStroke: false,
+          emergencySuicidalThoughts: false,
           consentId: consent.id,
         },
       );
@@ -339,7 +287,7 @@ function FreeConsultationInner() {
         <p className="text-sm text-ink-700">
           {isDoctorViewer
             ? 'Speak with your patient privately. Click End Call when done to go straight to Prescribe Medicines.'
-            : "Talk to an Ayurveda doctor by video from home. Describe your symptoms, show your reports and ask about your next steps. If the doctor prescribes medicine, you can find the prescription in your portal. The consultation is free and buying medicine is optional."}
+            : "Your video consultation is free. Answer a few questions so the doctor can prepare. All questions shown are required."}
         </p>
       </header>
 
@@ -487,6 +435,7 @@ function FreeConsultationInner() {
             </p>
           </div>
 
+          {isDoctorViewer && consultationId && <DoctorIntake key={consultationId} id={consultationId} />}
           {isDoctorViewer ? (
             <div className="card-surface flex flex-wrap items-center justify-between gap-4 p-5">
               <p className="text-sm text-ink-700">
@@ -567,7 +516,7 @@ function FreeConsultationInner() {
           <section className="card-surface p-5">
             {userName ? (
               <p className="text-sm font-semibold text-forest-900">
-                Signed in as {userName} — ready to start your free video consultation.
+                Signed in as {userName} — please answer the questions below before joining.
               </p>
             ) : !otpSent ? (
               <form onSubmit={sendOtp} className="flex flex-wrap items-end gap-3">
@@ -612,124 +561,8 @@ function FreeConsultationInner() {
             {authMsg && <p className="mt-2 text-xs text-forest-800">{authMsg}</p>}
           </section>
 
-          <form onSubmit={handleSubmit} className="card-surface space-y-6 p-6">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label className="block text-sm font-medium">Patient Age (Years) *</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={120}
-                  required
-                  value={form.patientAgeYears}
-                  onChange={(e) => setForm({ ...form, patientAgeYears: Number(e.target.value) })}
-                  className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <label className="mt-6 flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.isPregnantOrBreastfeeding}
-                  onChange={(e) => setForm({ ...form, isPregnantOrBreastfeeding: e.target.checked })}
-                />
-                Currently pregnant or breastfeeding
-              </label>
-            </div>
-
-            {form.patientAgeYears < 18 && (
-              <div className="grid gap-4 rounded-xl border border-saffron-500/40 bg-saffron-100/60 p-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-medium">Parent / Guardian Full Name *</label>
-                  <input
-                    required
-                    value={form.guardianName}
-                    onChange={(e) => setForm({ ...form, guardianName: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-cream-300 bg-white px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium">Relation to Minor *</label>
-                  <input
-                    required
-                    placeholder="Mother / Father / Legal Guardian"
-                    value={form.guardianRelation}
-                    onChange={(e) => setForm({ ...form, guardianRelation: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-cream-300 bg-white px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium">Main Symptoms *</label>
-                <textarea
-                  required
-                  minLength={5}
-                  rows={3}
-                  placeholder="Describe your concern briefly for the doctor"
-                  value={form.symptoms}
-                  onChange={(e) => setForm({ ...form, symptoms: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-sm font-medium">Known Allergies</label>
-                  <input
-                    placeholder="None reported"
-                    value={form.allergies}
-                    onChange={(e) => setForm({ ...form, allergies: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium">Current Medicines</label>
-                  <input
-                    placeholder="None reported"
-                    value={form.currentMedicines}
-                    onChange={(e) => setForm({ ...form, currentMedicines: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2 rounded-xl bg-forest-50 p-4 text-sm text-ink-900">
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={form.patientIdentityConfirmed}
-                  onChange={(e) => setForm({ ...form, patientIdentityConfirmed: e.target.checked })}
-                />
-                <span>I confirm my identity and age are accurate.</span>
-              </label>
-              <label className="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  className="mt-1"
-                  checked={form.consentAccepted}
-                  onChange={(e) => setForm({ ...form, consentAccepted: e.target.checked })}
-                />
-                <span>
-                  I consent to secure teleconsultation processing (DPDP Act 2023). Calls are not
-                  recorded by default.
-                </span>
-              </label>
-            </div>
-
-            {error && <p className="text-sm font-medium text-red-700">{error}</p>}
-
-            <button type="submit" disabled={submitting} className="btn-primary w-full gap-2 !py-3">
-              <Video className="h-4 w-4" aria-hidden="true" />
-              {submitting ? 'Entering Video Room...' : 'Enter Video Consultation Room'}
-            </button>
-            <p className="text-center text-xs text-ink-500">
-              Online consultation is for non-emergency care only. For emergencies, visit your
-              nearest hospital or dial India&apos;s national helpline (108 / 112).
-            </p>
-          </form>
+          {joinId && error && <p role="alert" className="text-red-700">{error}</p>}
+          <ConsultationIntake key={authUser?.id ?? 'guest'} patient={userName} busy={submitting} error={joinId ? "" : error} onSubmit={handleSubmit} />
         </div>
       )}
     </div>

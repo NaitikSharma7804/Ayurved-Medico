@@ -188,7 +188,7 @@ export default function LoginPage() {
             {tab === 'register' && <PatientFields />}
             <button disabled={loading} className="btn-primary w-full">
               {loading
-                ? 'Please waitâ€¦'
+                ? 'Please wait...'
                 : !sent
                   ? (sms.testOnly ? 'Continue with test number' : 'Send OTP')
                   : tab === 'register'

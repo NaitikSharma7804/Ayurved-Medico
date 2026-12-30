@@ -16,6 +16,7 @@ export interface IntakeInput {
   familyMemberId?: string | null;
   doctorId?: string | null;
   symptoms: string;
+  duration: string;
   medicalHistory?: string;
   allergies: string;
   currentMedicines: string;
@@ -78,7 +79,7 @@ export class ConsultationsService {
     }
 
     // Minor safety check (< 18 years requires guardian)
-    if (input.patientAgeYears < 18 && !input.guardianName) {
+    if (input.patientAgeYears < 18 && (!input.guardianName || !input.guardianRelation)) {
       throw new BadRequestException(
         'Guardian name and consent are mandatory for patients under 18 years old.',
       );
@@ -109,7 +110,7 @@ export class ConsultationsService {
         patientAgeYears: input.patientAgeYears,
         guardianName: input.guardianName ?? null,
         guardianRelation: input.guardianRelation ?? null,
-        symptomsEnc: this.crypto.encryptField(input.symptoms),
+        symptomsEnc: this.crypto.encryptField(input.symptoms + '\nDuration: ' + input.duration),
         medicalHistoryEnc: input.medicalHistory
           ? this.crypto.encryptField(input.medicalHistory)
           : null,

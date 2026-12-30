@@ -109,29 +109,30 @@ export const consultationIntakeSchema = z
     familyMemberId: z.string().uuid().optional().nullable(),
     doctorId: z.string().uuid().optional().nullable(),
     symptoms: z.string().trim().min(5, 'Please describe your symptoms').max(2000),
-    medicalHistory: z.string().trim().max(2000).optional().default(''),
-    allergies: z.string().trim().max(1000).default('None reported'),
-    currentMedicines: z.string().trim().max(1000).default('None reported'),
-    isPregnantOrBreastfeeding: z.boolean().default(false),
-    patientAgeYears: z.coerce.number().int().min(0).max(120),
+    duration: z.string().trim().min(1).max(80),
+    medicalHistory: z.string().trim().min(1).max(2000),
+    allergies: z.string().trim().min(1).max(1000),
+    currentMedicines: z.string().trim().min(1).max(1000),
+    isPregnantOrBreastfeeding: z.boolean(),
+    patientAgeYears: z.number().int().min(0).max(120),
     patientIdentityConfirmed: z.literal(true, {
       errorMap: () => ({ message: 'Patient identity confirmation is required' }),
     }),
     guardianName: z.string().trim().min(2).max(120).optional(),
     guardianRelation: z.string().trim().min(2).max(60).optional(),
-    emergencyChestPain: z.boolean().default(false),
-    emergencyBreathingDifficulty: z.boolean().default(false),
-    emergencySevereBleeding: z.boolean().default(false),
-    emergencyUnconsciousOrStroke: z.boolean().default(false),
-    emergencySuicidalThoughts: z.boolean().default(false),
+    emergencyChestPain: z.boolean(),
+    emergencyBreathingDifficulty: z.boolean(),
+    emergencySevereBleeding: z.boolean(),
+    emergencyUnconsciousOrStroke: z.boolean(),
+    emergencySuicidalThoughts: z.boolean(),
     consentId: z.string().uuid(),
   })
   .superRefine((val, ctx) => {
-    if (val.patientAgeYears < 18 && !val.guardianName) {
+    if (val.patientAgeYears < 18 && (!val.guardianName || !val.guardianRelation)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['guardianName'],
-        message: 'Guardian name is mandatory for patients under 18 years old.',
+        message: 'Guardian name and relationship are mandatory for patients under 18 years old.',
       });
     }
   });

@@ -237,6 +237,9 @@ export class AuthService {
       return { registrationRequired: true };
     }
 
+    if (!user && (!Number.isInteger(profile?.ageYears) || !profile?.ageYears || profile.ageYears < 1 || profile.ageYears > 120)) {
+      throw new BadRequestException('Enter your age in whole years from 1 to 120.');
+    }
     const emailClean = profile?.email ? profile.email.trim().toLowerCase() : undefined;
     const dobFromAge = profile?.ageYears
       ? new Date(Date.UTC(new Date().getUTCFullYear() - profile.ageYears, 0, 1))

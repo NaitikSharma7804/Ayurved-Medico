@@ -23,12 +23,16 @@ describe('Patient OTP', () => {
     return {service, db, challenge};
   }
 
-  it('requires location before creating a patient, without password or email', async () => {
+  it('requires age and location before creating a patient, without password or email', async () => {
     const {service, db} = setup();
     expect(await service.verifyOtp(phone, code, 'web')).toEqual({registrationRequired:true});
     expect(db.otpChallenge.updateMany).not.toHaveBeenCalled();
     const location = {state:'Rajasthan', district:'Sri Ganganagar', city:'Morjandkhari'};
-    const details = otpVerifySchema.parse({phone:'9876543210', code, fullName:'Test Patient', ...location});
+    const profile = {fullName:'Test Patient', ...location};
+    await expect(service.verifyOtp(phone,code,'web',profile)).rejects.toThrow('age');
+    expect(db.user.create).not.toHaveBeenCalled();
+    expect(db.otpChallenge.updateMany).not.toHaveBeenCalled();
+    const details = otpVerifySchema.parse({phone:'9876543210', code, ...profile, ageYears:'32'});
     expect(details.phone).toBe(phone);
     await service.verifyOtp(phone,code,'web',details);
     const data = db.user.create.mock.calls[0][0].data;

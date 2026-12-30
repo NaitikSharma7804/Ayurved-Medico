@@ -129,6 +129,7 @@ interface ConsultationDetail {
   status: string;
   patientAgeYears: number;
   symptoms: string;
+  medicalHistory: string;
   allergies: string;
   currentMedicines: string;
   isPregnantOrBreastfeeding: boolean;
@@ -976,7 +977,8 @@ function PortalInner() {
             </div>
 
             <dl className="mt-4 grid gap-2 rounded-xl bg-cream-50 p-4 text-sm sm:grid-cols-2">
-              <div><dt className="font-semibold text-forest-900">Symptoms:</dt><dd>{activeDetail.symptoms}</dd></div>
+              <div><dt className="font-semibold text-forest-900">Symptoms:</dt><dd className="whitespace-pre-line">{activeDetail.symptoms}</dd></div>
+              <div><dt className="font-semibold text-forest-900">Medical history</dt><dd>{activeDetail.medicalHistory || 'Not provided'}</dd></div>
               <div><dt className="font-semibold text-forest-900">Age / Pregnancy:</dt><dd>{activeDetail.patientAgeYears} yrs · {activeDetail.isPregnantOrBreastfeeding ? 'Pregnant/Breastfeeding' : 'No'}</dd></div>
               <div><dt className="font-semibold text-forest-900">Allergies:</dt><dd>{activeDetail.allergies}</dd></div>
               <div><dt className="font-semibold text-forest-900">Current Medicines:</dt><dd>{activeDetail.currentMedicines}</dd></div>

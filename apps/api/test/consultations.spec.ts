@@ -1,3 +1,4 @@
+import { consultationIntakeSchema } from '@pamch/schemas';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { ConsultationsService } from '../src/modules/consultations/consultations.service';
 import { CryptoService } from '../src/common/crypto.service';
@@ -68,7 +69,7 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
     const prisma = makePrisma();
     const svc = new ConsultationsService(prisma as any, crypto, audit as any);
     const res = await svc.submitIntake(patientUser, {
-      symptoms: 'Severe chest pain',
+      duration: '2 days', symptoms: 'Severe chest pain',
       allergies: 'None',
       currentMedicines: 'None',
       isPregnantOrBreastfeeding: false,
@@ -91,7 +92,7 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
     const svc = new ConsultationsService(makePrisma() as any, crypto, audit as any);
     await expect(
       svc.submitIntake(patientUser, {
-        symptoms: 'Fever',
+        duration: '2 days', symptoms: 'Fever',
         allergies: 'None',
         currentMedicines: 'None',
         isPregnantOrBreastfeeding: false,
@@ -112,7 +113,7 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
     const student: AuthenticatedUser = { ...patientUser, id: 'stu-1', roles: ['STUDENT'] };
     await expect(
       svc.submitIntake(student, {
-        symptoms: 'Headache',
+        duration: '2 days', symptoms: 'Headache',
         allergies: 'None',
         currentMedicines: 'None',
         isPregnantOrBreastfeeding: false,
@@ -243,5 +244,30 @@ describe('ConsultationsService (ASU Telemedicine Guidelines 2020)', () => {
       fetchMock.mockRestore();
       process.env = env;
     }
+  });
+});
+
+describe('Patient intake validation', () => {
+  const valid = {
+    symptoms:'Headache', duration:'2 days', medicalHistory:'Not sure', currentMedicines:'None',
+    allergies:'None', isPregnantOrBreastfeeding:false, patientAgeYears:25, patientIdentityConfirmed:true,
+    emergencyChestPain:false, emergencyBreathingDifficulty:false, emergencySevereBleeding:false,
+    emergencyUnconsciousOrStroke:false, emergencySuicidalThoughts:false,
+    consentId:'77c1acda-47b4-4224-9ab0-b0468b625abc',
+  };
+  it('requires explicit safety and history answers and a valid patient age', () => {
+    expect(consultationIntakeSchema.safeParse(valid).success).toBe(true);
+    for (const key of Object.keys(valid)) {
+      expect(consultationIntakeSchema.safeParse({...valid,[key]:undefined}).success).toBe(false);
+    }
+    for (const age of ['', null, -1, 120.5, 121]) {
+      expect(consultationIntakeSchema.safeParse({...valid,patientAgeYears:age}).success).toBe(false);
+    }
+  });
+  it('requires both guardian fields before age 18', () => {
+    const minor={...valid,patientAgeYears:17,guardianName:'Test Guardian'};
+    expect(consultationIntakeSchema.safeParse(minor).success).toBe(false);
+    expect(consultationIntakeSchema.safeParse({...minor,guardianRelation:'Parent'}).success).toBe(true);
+    expect(consultationIntakeSchema.safeParse({...valid,patientAgeYears:18}).success).toBe(true);
   });
 });

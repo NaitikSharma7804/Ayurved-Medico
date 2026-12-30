@@ -25,7 +25,7 @@ export default function App() {
   const [phone, setPhone] = useState('+91');
   const [otp, setOtp] = useState('');
   const [registering, setRegistering] = useState(false);
-  const [details, setDetails] = useState({ fullName: '', state: '', district: '', city: '' });
+  const [details, setDetails] = useState({ fullName: '', ageYears: '', state: '', district: '', city: '' });
   const [otpSent, setOtpSent] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
@@ -59,6 +59,10 @@ export default function App() {
   }
 
   async function verifyOtp() {
+    if (registering && (!/^\d{1,3}$/.test(details.ageYears) || +details.ageYears < 1 || +details.ageYears > 120)) {
+      setStatusMsg('Enter your age in whole years from 1 to 120.');
+      return;
+    }
     try {
       if (firebaseEnabled && !proof.current) {
         const { default: auth } = await import('@react-native-firebase/auth');
@@ -170,14 +174,14 @@ export default function App() {
                   maxLength={6}
                 />
                 {registering &&
-                  (['fullName', 'state', 'district', 'city'] as const).map((field) => (
+                  (['fullName', 'ageYears', 'state', 'district', 'city'] as const).map((field) => (
                     <TextInput
                       key={field}
                       style={styles.input}
-                      value={details[field]}
+                      value={details[field]} keyboardType={field === 'ageYears' ? 'number-pad' : 'default'}
                       placeholder={
                         {
-                          fullName: 'Full name',
+                          fullName: 'Full name', ageYears: 'Age in years (required)',
                           state: 'State',
                           district: 'District',
                           city: 'City, town or village',

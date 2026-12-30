@@ -62,7 +62,7 @@ export function startConsultationCall(options: Options) {
         const protocol = local.relayProtocol?.toUpperCase();
         options.onRoute?.(
           local.candidateType === 'relay'
-            ? 'Relay' + (protocol ? ' Â· ' + protocol : '')
+            ? 'Relay' + (protocol ? ' · ' + protocol : '')
             : remote.candidateType === 'relay'
               ? 'Remote relay'
               : 'Direct',
@@ -103,7 +103,7 @@ export function startConsultationCall(options: Options) {
       return;
     }
     options.onStatus(
-      attempts > 2 ? 'Unable to connect. Try another network or tap Reconnect.' : 'Reconnectingâ€¦',
+      attempts > 2 ? 'Unable to connect. Try another network or tap Reconnect.' : 'Reconnecting...',
     );
   }
   async function publish(connection: RTCPeerConnection, local: RTCSessionDescriptionInit) {
@@ -132,7 +132,7 @@ export function startConsultationCall(options: Options) {
       });
       pc = connection;
       const remote = new MediaStream();
-      options.onStatus('Connecting video and audioâ€¦');
+      options.onStatus('Connecting video and audio...');
       connection.ontrack = ({ track }) => {
         if (connection !== pc) return;
         remote.addTrack(track);
@@ -153,7 +153,7 @@ export function startConsultationCall(options: Options) {
           if (remote.getTracks().length) options.onRemote(remote);
         } else if (['disconnected', 'failed'].includes(connection.connectionState)) {
           disconnected ||= Date.now();
-          options.onStatus('Connection interrupted. Reconnectingâ€¦');
+          options.onStatus('Connection interrupted. Reconnecting...');
         }
       };
       connection.oniceconnectionstatechange = () => {
@@ -240,7 +240,7 @@ export function startConsultationCall(options: Options) {
       }
       if (state) dirty = true;
       failures++;
-      options.onStatus('Cannot reach the call server. Retryingâ€¦');
+      options.onStatus('Cannot reach the call server. Retrying...');
     }
     if (!stopped)
       timer = setTimeout(

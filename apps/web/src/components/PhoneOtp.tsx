@@ -111,7 +111,7 @@ export function usePhoneOtp() {
       {testOnly && <p className="mb-2 text-sm font-semibold text-forest-900">{testMessage}</p>}
       By requesting a code, you agree that Google receives and stores your number to verify you and
       prevent abuse. {!testOnly && 'SMS charges may apply.'}
-      {busy && <p role="status">Sending codeâ€¦</p>}
+      {busy && <p role="status">Sending code...</p>}
     </div>
   );
   return { request, verify, notice, testOnly };

@@ -12,7 +12,7 @@ export default function HomePage() {
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "MedicalBusiness",
-    name: `${INSTITUTION_FACTS.name} â€” Online Consultation & Ayurvedic Pharmacy`,
+    name: `${INSTITUTION_FACTS.name} — Online Consultation & Ayurvedic Pharmacy`,
     address: {
       "@type": "PostalAddress",
       streetAddress: "Hanumangarh Road, Morjandkhari, Tehsil Sadulshahar",

@@ -20,10 +20,10 @@ export function PatientFields() {
         />
       </label>
       <label className="block">
-        Age in years (optional)
+        Age in years (required)
         <input
           className={input}
-          name="ageYears"
+          name="ageYears" required step={1}
           type="number"
           min={1}
           max={120}
