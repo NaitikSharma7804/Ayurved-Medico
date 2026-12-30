@@ -37,7 +37,7 @@ function FreeConsultationInner() {
   const searchParams = useSearchParams();
   const joinId = searchParams.get('join');
   const [userName, setUserName] = useState<string | null>(null);
-  const [phone, setPhone] = useState('+91');
+  const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [registering, setRegistering] = useState(false);
@@ -574,17 +574,17 @@ function FreeConsultationInner() {
                   {sms.notice}
                 <div className="min-w-[220px] flex-1">
                   <label className="block text-xs font-semibold text-forest-900">
-                    Enter your mobile number to get a code by SMS
+                    {sms.testOnly ? 'Indian test number (+91)' : 'Indian mobile number (+91)'}
                   </label>
                   <input
                     required
                     type="tel" autoComplete="tel" aria-label="Mobile number" value={phone}
                     onChange={(e) => setPhone(e.target.value)}
-                    placeholder="+919876543210"
+                    placeholder={sms.testOnly ? "Test number" : "10-digit mobile number"}
                     className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-2 text-sm"
                   />
                 </div>
-                <button type="submit" className="btn-primary">Send OTP</button>
+                <button type="submit" className="btn-primary">{sms.testOnly ? 'Continue with test number' : 'Send OTP'}</button>
               </form>
             ) : (
               <form onSubmit={verifyOtp} className="flex flex-wrap items-end gap-3">

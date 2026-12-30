@@ -12,10 +12,10 @@ export const phoneSchema = z
   .trim()
   .regex(/^\+?[1-9]\d{9,14}$/, 'Enter a valid mobile number (e.g. +919876543210)');
 
-const otpPhone = (testPhones = false, testPatientUntil = 0) => z.string().transform(value => value.replace(/[\s-]/g, ''))
-  .transform(value => value.replace(/^(?:\+?91|0)?([6-9]\d{9})$/, '+91$1'))
+const otpPhone = (testPhones = false, testPatientUntil = 0, testPatient?: string) => z.string().transform(value => value.replace(/[\s-]/g, ''))
+  .transform(value => value.replace(/^(?:\+?91|0)?(\d{10})$/, '+91$1'))
   .refine(number => /^\+91[6-9]\d{9}$/.test(number) ||
-    (number === '+16505550183' && Date.now() < testPatientUntil) ||
+    (number === testPatient && /^\+91555\d{7}$/.test(number) && Date.now() < testPatientUntil) ||
     (testPhones &&
       /^\+165055501\d{2}$/.test(number)), 'Enter a valid Indian mobile number');
 
@@ -23,8 +23,8 @@ export const otpRequestSchema = z.object({
   phone: otpPhone(),
 });
 
-export const createOtpVerifySchema = (testPhones = false, testPatientUntil = 0) => z.object({
-  phone: otpPhone(testPhones, testPatientUntil),
+export const createOtpVerifySchema = (testPhones = false, testPatientUntil = 0, testPatient?: string) => z.object({
+  phone: otpPhone(testPhones, testPatientUntil, testPatient),
   code: z.string().trim().regex(/^\d{6}$/, 'OTP must be 6 digits').optional(),
   idToken: z.string().min(100).max(8192).optional(),
   fullName: z.string().trim().min(2).max(120).optional(),

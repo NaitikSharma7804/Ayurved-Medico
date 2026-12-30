@@ -1,6 +1,6 @@
 'use client';
 
-import { testPatient, testPhones, usePhoneOtp } from '@/components/PhoneOtp';
+import { testPhones, usePhoneOtp } from '@/components/PhoneOtp';
 import { PatientFields, patientDetails } from '@/components/PatientFields';
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -116,7 +116,7 @@ export default function LoginPage() {
         <p className="mt-1 text-sm text-ink-500">
           {tab === 'staff'
             ? 'Use your staff account.'
-            : 'We will send a code to your mobile. No password or email needed.'}
+            : 'Use your mobile number. No password or email needed.'}
         </p>
       </div>
 
@@ -154,14 +154,14 @@ export default function LoginPage() {
           <form className="space-y-4" onSubmit={patientLogin}>
             {!sent ? (
               <label className="block text-sm font-medium">
-                Mobile number
+                Mobile number (India +91)
                 <input
                   type="tel"
                   required
                   autoComplete="tel"
                   inputMode="tel"
-                  placeholder="10-digit mobile number"
-                  pattern={testPhones ? String.raw`\+165055501[0-9]{2}` : String.raw`(?:\+?91|0)?[6-9][0-9]{9}|\+16505550183`}
+                  placeholder={sms.testOnly ? "10-digit test number" : "10-digit mobile number"}
+                  pattern={testPhones ? String.raw`\+165055501[0-9]{2}` : String.raw`(?:\+?91|0)?[0-9]{10}`}
                   value={phone}
                   onChange={(e) => setPhone(e.target.value.replace(/[\s-]/g, ''))}
                   className="mt-1 w-full rounded-lg border border-cream-300 px-3 py-3"
@@ -169,7 +169,7 @@ export default function LoginPage() {
               </label>
             ) : (
               <label className="block text-sm font-medium">
-                {phone === testPatient ? 'Enter the Firebase test code. No SMS is sent.' : 'Enter the 6-digit SMS code for ' + phone}
+                {sms.testOnly ? 'Enter the Firebase test code. No SMS is sent.' : 'Enter the 6-digit SMS code for ' + phone}
                 <input
                   autoFocus
                   required
@@ -190,7 +190,7 @@ export default function LoginPage() {
               {loading
                 ? 'Please waitâ€¦'
                 : !sent
-                  ? 'Send OTP'
+                  ? (sms.testOnly ? 'Continue with test number' : 'Send OTP')
                   : tab === 'register'
                     ? 'Register'
                     : 'Verify OTP'}

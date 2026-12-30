@@ -6,8 +6,11 @@ import { webApi } from '@/lib/api';
 
 export const testPhones = process.env.NODE_ENV === 'development' &&
   process.env.NEXT_PUBLIC_FIREBASE_TEST_PHONES === 'true';
-export const testPatient = '+16505550183';
+
 const enabled = process.env.NEXT_PUBLIC_SMS_PROVIDER === 'firebase';
+const testOnly = enabled && process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
+const testPatient = testOnly ? process.env.NEXT_PUBLIC_FIREBASE_TEST_NUMBER : undefined;
+const testMessage = 'Test mode only. No SMS will be sent. Use the test number and code provided by the pharmacy.';
 const config = {
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
@@ -27,8 +30,9 @@ export function usePhoneOtp() {
     if (!enabled) return webApi.post('/auth/otp/request', { phone });
     if (!config.apiKey || !config.projectId || !config.appId || !config.authDomain)
       throw new Error('Phone sign-in is not configured yet.');
-    const number = phone.replace(/[\s-]/g, '').replace(/^(?:\+?91|0)?([6-9]\d{9})$/, '+91$1');
+    const number = phone.replace(/[\s-]/g, '').replace(/^(?:\+?91|0)?(\d{10})$/, '+91$1');
     if (number !== testPatient && (testPhones ? !/^\+165055501\d{2}$/.test(number) : !/^\+91[6-9]\d{9}$/.test(number))) throw new Error(testPhones ? 'Use a configured fictional number.' : 'Enter a 10-digit Indian mobile number.');
+    if (testOnly && number !== testPatient) throw new Error(testMessage);
     if (busy || Date.now() - lastSend.current < 60000)
       throw new Error('Please wait one minute before requesting another code.');
     setBusy(true);
@@ -56,7 +60,7 @@ export function usePhoneOtp() {
       const code = (error as { code?: string })?.code;
       const messages: Record<string, string> = {
         'auth/billing-not-enabled': 'Live SMS is unavailable. Use the configured test number for testing.',
-        'auth/operation-not-allowed': 'SMS sign-in is unavailable for this region. Please contact the pharmacy.',
+        'auth/operation-not-allowed': 'Phone sign-in is unavailable. Please contact the pharmacy.',
         'auth/unauthorized-domain': 'This website is not authorized for phone sign-in. Please contact the pharmacy.',
         'auth/too-many-requests': 'Too many attempts. Please wait before requesting another code.',
         'auth/quota-exceeded': 'The SMS limit has been reached. Please try again later.',
@@ -104,10 +108,11 @@ export function usePhoneOtp() {
   const notice = enabled && (
     <div className="w-full text-xs leading-relaxed">
       <div ref={captcha} />
+      {testOnly && <p className="mb-2 text-sm font-semibold text-forest-900">{testMessage}</p>}
       By requesting a code, you agree that Google receives and stores your number to verify you and
-      prevent abuse. SMS charges may apply.
+      prevent abuse. {!testOnly && 'SMS charges may apply.'}
       {busy && <p role="status">Sending codeâ€¦</p>}
     </div>
   );
-  return { request, verify, notice };
+  return { request, verify, notice, testOnly };
 }

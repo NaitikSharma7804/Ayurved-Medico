@@ -54,7 +54,9 @@ export class AuthController {
     @Body(new ZodValidationPipe(createOtpVerifySchema(
       process.env.NODE_ENV === 'development' && process.env.SMS_PROVIDER === 'firebase' &&
       process.env.FIREBASE_TEST_PHONES === 'true',
-      process.env.SMS_PROVIDER === 'firebase' ? Number(process.env.CALL_TEST_EXPIRES) : 0
+      process.env.SMS_PROVIDER === 'firebase' ? Number(process.env.CALL_TEST_EXPIRES) : 0,
+      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true'
+        ? process.env.NEXT_PUBLIC_FIREBASE_TEST_NUMBER : undefined
     )))
     body: {
       phone: string;

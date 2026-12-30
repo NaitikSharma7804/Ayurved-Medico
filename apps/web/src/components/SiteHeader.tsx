@@ -91,13 +91,13 @@ export function SiteHeader() {
             height={84}
             decoding="async"
             fetchPriority="high"
-            className="h-[84px] w-[84px] shrink-0 object-contain drop-shadow-sm"
+            className="h-14 w-14 sm:h-16 sm:w-16 shrink-0 object-contain drop-shadow-sm"
           />
           <div className="leading-tight">
             <p className="font-serif text-sm font-bold text-forest-900 sm:text-base">
               Punjab Ayurved College’s Pharmacy
             </p>
-            <p className="text-[11px] text-ink-500">{t.brandName}</p>
+            <p className="hidden text-[11px] text-ink-500 sm:block">{t.brandName}</p>
           </div>
         </Link>
 
