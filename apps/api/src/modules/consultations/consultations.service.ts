@@ -105,7 +105,7 @@ export class ConsultationsService {
         familyMemberId: input.familyMemberId ?? null,
         doctorId: hasEmergency ? null : (input.doctorId ?? null),
         consentId: consent.id,
-        feePaise: 0, // Strictly free consultation â€” zero payment step
+        feePaise: 0, // Strictly free consultation — zero payment step
         status: hasEmergency ? 'EMERGENCY_STOPPED' : 'WAITING',
         patientAgeYears: input.patientAgeYears,
         guardianName: input.guardianName ?? null,
@@ -147,7 +147,7 @@ export class ConsultationsService {
       consultationId: consultation.id,
       status: consultation.status,
       recordingEnabled: false,
-      note: 'Free consultation (â‚¹0). No medicine purchase is required.',
+      note: 'Free consultation (₹0). No medicine purchase is required.',
     };
   }
 

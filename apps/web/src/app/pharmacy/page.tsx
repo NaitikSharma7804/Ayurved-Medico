@@ -1010,7 +1010,7 @@ export default function PharmacyPage() {
                           </button>
                         <button type="button" className="w-full text-left text-sm underline"
                   onClick={() => { setOtpSent(false); setDevOtp(''); setOtpCode(''); }}>
-                  Change number or request another code
+                  {sms.cooldown > 0 ? `Change number or resend in ${sms.cooldown}s` : 'Change number or request another code'}
                 </button>
               </form>
                       )}

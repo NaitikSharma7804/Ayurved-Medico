@@ -12,9 +12,12 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
   ShieldCheck,
   Video,
   VideoOff,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
 import { EMERGENCY_NUMBERS } from '@pamch/shared-types';
 import { useAuth } from '@/components/AuthProvider';
@@ -56,15 +59,41 @@ function FreeConsultationInner() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const stopCall = useRef<(() => void) | null>(null);
+  const stopCall = useRef<((() => void) & { replaceVideoTrack?: (t: MediaStreamTrack) => Promise<void> }) | null>(null);
   const [retry, setRetry] = useState(0);
   const [needsPlay, setNeedsPlay] = useState(false);
   const [callStatus,setCallStatus]=useState('');
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
+  const [facing, setFacing] = useState<'user' | 'environment'>('user');
+  const [networkState, setNetworkState] = useState<string>('Online');
   const [callRoute,setCallRoute]=useState('');
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [mediaNote, setMediaNote] = useState('');
+
+  useEffect(() => {
+    const updateNet = () => {
+      if (!navigator.onLine) {
+        setNetworkState('Offline');
+        return;
+      }
+      const conn = (navigator as Navigator & { connection?: { effectiveType?: string } }).connection;
+      setNetworkState(conn?.effectiveType ? `Online (${conn.effectiveType.toUpperCase()})` : 'Online');
+    };
+    updateNet();
+    window.addEventListener('online', updateNet);
+    window.addEventListener('offline', updateNet);
+    const onHide = () => {
+      stopCall.current?.();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => {
+      window.removeEventListener('online', updateNet);
+      window.removeEventListener('offline', updateNet);
+      window.removeEventListener('pagehide', onHide);
+    };
+  }, []);
 
   useEffect(() => {
     setUserName(authUser?.fullName ?? null);
@@ -138,7 +167,7 @@ function FreeConsultationInner() {
           audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},
         });
       }catch{
-        if(!cancelled)setMediaNote('Allow camera and microphone access, close other apps using them, then tap Reconnect.');
+        if(!cancelled)setMediaNote('Camera/mic blocked. Tap the lock icon in your browser address bar, allow Camera & Microphone, close other apps using them, then tap Reconnect.');
         return;
       }
       if(cancelled){local.getTracks().forEach(t=>t.stop());return;}
@@ -184,6 +213,31 @@ function FreeConsultationInner() {
     if(!streamRef.current){setRetry(n=>n+1);return;}
     streamRef.current.getAudioTracks().forEach(t=>{t.enabled=!micOn;});
     setMicOn(!micOn);
+  }
+
+  async function flipCamera(){
+    if(!streamRef.current||!navigator.mediaDevices?.getUserMedia) return;
+    const nextFacing = facing === 'user' ? 'environment' : 'user';
+    try{
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video:{facingMode:{ideal:nextFacing},width:{ideal:640},height:{ideal:480},frameRate:{ideal:24}},
+        audio:false,
+      });
+      const nextTrack = nextStream.getVideoTracks()[0];
+      if(!nextTrack) return;
+      const oldTracks = streamRef.current.getVideoTracks();
+      if(stopCall.current?.replaceVideoTrack){
+        await stopCall.current.replaceVideoTrack(nextTrack);
+      }
+      oldTracks.forEach(t=>{streamRef.current?.removeTrack(t);t.stop();});
+      streamRef.current.addTrack(nextTrack);
+      nextTrack.enabled = camOn;
+      if(videoRef.current) videoRef.current.srcObject = streamRef.current;
+      setFacing(nextFacing);
+      setMediaNote('');
+    }catch{
+      setMediaNote('Could not switch camera on this device.');
+    }
   }
 
   async function sendOtp(e: React.FormEvent) {
@@ -317,10 +371,16 @@ function FreeConsultationInner() {
         <section className="space-y-5">
           <div className="overflow-hidden rounded-3xl border border-forest-800 bg-forest-950 p-5 text-white shadow-xl">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-green-400" />
-                <span className="font-semibold">
-                  {remoteConnected && !callStatus ? (callRoute || 'Connected') : 'Video consultation'}
+              <div className="flex items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="h-2.5 w-2.5 rounded-full bg-green-400" />
+                  <span className="font-semibold">
+                    {remoteConnected && !callStatus ? (callRoute || 'Connected') : 'Video consultation'}
+                  </span>
+                </div>
+                <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${networkState === 'Offline' ? 'bg-red-500/25 text-red-100' : 'bg-white/10 text-cream-100'}`}>
+                  {networkState === 'Offline' ? <WifiOff className="h-3 w-3" /> : <Wifi className="h-3 w-3" />}
+                  {networkState}
                 </span>
               </div>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-3 py-1">
@@ -403,6 +463,15 @@ function FreeConsultationInner() {
               >
                 {micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
                 {micOn ? 'Mic On' : 'Unmute Mic'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void flipCamera()}
+                className="inline-flex items-center gap-2 rounded-full bg-white/15 px-5 py-2.5 text-sm font-semibold hover:bg-white/25"
+                title="Switch front/rear camera"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Flip Camera
               </button>
               <button
                 type="button"
@@ -554,7 +623,7 @@ function FreeConsultationInner() {
                 <button type="submit" className="btn-primary">Verify OTP</button>
               <button type="button" className="w-full text-left text-sm underline"
                   onClick={() => { setOtpSent(false); setDevOtp(''); setOtp(''); }}>
-                  Change number or request another code
+                  {sms.cooldown > 0 ? `Change number or resend in ${sms.cooldown}s` : 'Change number or request another code'}
                 </button>
               </form>
             )}

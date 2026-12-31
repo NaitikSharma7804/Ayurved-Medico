@@ -384,7 +384,16 @@ export function DoctorIntake({ id }: { id: string }) {
             ['Health history', info.medicalHistory],
             ['Medicines', info.currentMedicines],
             ['Allergies', info.allergies],
-            ...(info.guardianName ? [['Guardian', info.guardianName]] : []),
+            ...(info.guardianName
+              ? [
+                  [
+                    'Guardian',
+                    info.guardianRelation
+                      ? `${info.guardianName} (${info.guardianRelation})`
+                      : info.guardianName,
+                  ],
+                ]
+              : []),
           ].map(([label, value]) => (
             <div key={label}>
               <dt className="font-semibold">{label}</dt>

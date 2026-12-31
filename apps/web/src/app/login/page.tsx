@@ -196,18 +196,25 @@ export default function LoginPage() {
                     : 'Verify OTP'}
             </button>
             {sent && (
-              <button
-                type="button"
-                disabled={loading}
-                className="w-full text-sm underline"
-                onClick={() => {
-                  setSent(false);
-                  setCode('');
-                  setNotice(null);
-                }}
-              >
-                Change number or request another code
-              </button>
+              <div className="space-y-2 text-center">
+                {sms.cooldown > 0 && (
+                  <p className="text-xs text-ink-500">
+                    You can request a new code in <strong>{sms.cooldown}s</strong>.
+                  </p>
+                )}
+                <button
+                  type="button"
+                  disabled={loading}
+                  className="w-full text-sm underline"
+                  onClick={() => {
+                    setSent(false);
+                    setCode('');
+                    setNotice(null);
+                  }}
+                >
+                  Change number or request another code
+                </button>
+              </div>
             )}
           </form>
         ) : (
