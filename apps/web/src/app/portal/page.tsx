@@ -189,9 +189,10 @@ function PortalInner() {
       .replace(/'/g, '&#39;');
   }
 
-  function downloadOrderReceipt(order: OrderRow) {
+  function downloadOrderReceipt(order: OrderRow, docType: 'RECEIPT' | 'PACKING_SLIP' = 'RECEIPT') {
     const win = window.open('', '_blank', 'width=820,height=920');
     if (!win) return;
+    const isTestMode = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     const paidRef =
       order.payments?.find((p) => p.status === 'CAPTURED')?.providerPaymentId ||
       order.payments?.[0]?.providerPaymentId ||
@@ -210,33 +211,45 @@ function PortalInner() {
         <td style="padding:10px;border-bottom:1px solid #e5dac6;font-weight:600;color:#174030;">${escapeHtml(it.productName)}</td>
         <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:center;">${escapeHtml(it.hsnCode || '30049011')}</td>
         <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:center;">${it.quantity}</td>
-        <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:right;">${formatPaiseToINR(it.unitPricePaise ?? Math.round(it.lineTotalPaise / Math.max(1, it.quantity)))}</td>
-        <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:center;">${((it.gstBasisPoints ?? 0) / 100).toFixed(0)}%</td>
-        <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:right;font-weight:600;">${formatPaiseToINR(it.lineTotalPaise)}</td>
+        ${
+          docType === 'RECEIPT'
+            ? `<td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:right;">${formatPaiseToINR(it.unitPricePaise ?? Math.round(it.lineTotalPaise / Math.max(1, it.quantity)))}</td>
+               <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:center;">${((it.gstBasisPoints ?? 0) / 100).toFixed(0)}%</td>
+               <td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:right;font-weight:600;">${formatPaiseToINR(it.lineTotalPaise)}</td>`
+            : `<td style="padding:10px;border-bottom:1px solid #e5dac6;text-align:center;">☐ Verified</td>`
+        }
       </tr>`,
       )
       .join('');
 
     win.document.write(`<!doctype html>
-<html><head><meta charset="utf-8"><title>Receipt ${escapeHtml(order.orderNumber)}</title></head>
-<body style="font-family:Segoe UI,system-ui,sans-serif;color:#1e2521;margin:0;padding:32px;background:#faf6ee;">
-  <div style="max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:32px;">
-    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:18px;">
+<html><head><meta charset="utf-8"><title>${docType === 'PACKING_SLIP' ? 'Packing Slip' : 'Receipt'} ${escapeHtml(order.orderNumber)}</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+</style></head>
+<body style="font-family:'Noto Sans Devanagari','Noto Sans Gurmukhi','Segoe UI',system-ui,sans-serif;color:#1e2521;margin:0;padding:24px;background:#faf6ee;">
+  <div style="position:relative;max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:28px;overflow:hidden;">
+    ${isTestMode ? `<div style="position:absolute;top:42%;left:50%;transform:translate(-50%,-50%) rotate(-28deg);font-size:34px;font-weight:800;color:rgba(185,28,28,0.11);white-space:nowrap;pointer-events:none;z-index:0;">SIMULATED — NOT VALID FOR REAL DISPATCH</div>` : ''}
+    <div style="position:relative;z-index:1;">
+    ${isTestMode ? `<div style="margin-bottom:14px;padding:7px 12px;border:2px dashed #b91c1c;background:#fef2f2;color:#991b1b;font-weight:700;font-size:11px;text-align:center;letter-spacing:0.4px;">CONTROLLED TESTING MODE — SIMULATED ${docType === 'PACKING_SLIP' ? 'PACKING SLIP' : 'TEST INVOICE'} — NOT FOR REAL TAX OR DISPATCH</div>` : ''}
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:16px;">
       <div style="display:flex;align-items:center;gap:14px;">
-        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;" />
+        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:68px;height:68px;object-fit:contain;" />
         <div>
-          <h1 style="margin:0;font-family:Georgia,serif;font-size:20px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
-          <p style="margin:3px 0 0;font-size:12px;color:#647069;">Ayurvedic Pharmacy · ${escapeHtml(INSTITUTION_FACTS.address)}</p>
+          <h1 style="margin:0;font-family:Georgia,serif;font-size:19px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
+          <p style="margin:3px 0 0;font-size:11px;color:#647069;">Punjab Ayurved College’s Pharmacy · ${escapeHtml(INSTITUTION_FACTS.address)}</p>
         </div>
       </div>
       <div style="text-align:right;">
-        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#9a5a17;">PAYMENT RECEIPT</div>
+        <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#9a5a17;">${docType === 'PACKING_SLIP' ? 'PACKING SLIP' : 'PAYMENT RECEIPT'}</div>
         <div style="font-size:14px;font-weight:700;color:#174030;margin-top:2px;">${escapeHtml(order.invoiceNumber || order.orderNumber)}</div>
         <div style="font-size:11px;color:#647069;">${escapeHtml(formatDateTimeIST(order.createdAt))}</div>
       </div>
     </div>
 
-    <div style="display:flex;justify-content:space-between;gap:20px;margin:22px 0;font-size:13px;">
+    <div style="display:flex;justify-content:space-between;gap:20px;margin:20px 0;font-size:12px;">
       <div>
         <div style="font-weight:700;color:#174030;margin-bottom:4px;">Billed &amp; Delivered To</div>
         <div>${escapeHtml(user?.fullName || 'Customer')}</div>
@@ -245,7 +258,7 @@ function PortalInner() {
         ${user?.phone ? `<div style="color:#647069;">Phone: ${escapeHtml(user.phone)}</div>` : ''}
       </div>
       <div style="text-align:right;">
-        <div style="font-weight:700;color:#174030;margin-bottom:4px;">Payment Info</div>
+        <div style="font-weight:700;color:#174030;margin-bottom:4px;">Order Info</div>
         <div>Status: <strong style="color:#047857;">${escapeHtml(order.status)}</strong></div>
         <div>Method: ${escapeHtml(order.paymentMethod)}</div>
         <div>Ref: <code>${escapeHtml(paidRef)}</code></div>
@@ -253,31 +266,37 @@ function PortalInner() {
       </div>
     </div>
 
-    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-top:16px;">
+    <table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:14px;">
       <thead>
         <tr style="background:#eff5f1;color:#174030;">
-          <th style="padding:10px;text-align:left;">#</th>
-          <th style="padding:10px;text-align:left;">Medicine</th>
-          <th style="padding:10px;">HSN</th>
-          <th style="padding:10px;">Qty</th>
-          <th style="padding:10px;text-align:right;">Unit</th>
-          <th style="padding:10px;">GST</th>
-          <th style="padding:10px;text-align:right;">Amount</th>
+          <th style="padding:9px;text-align:left;">#</th>
+          <th style="padding:9px;text-align:left;">Medicine</th>
+          <th style="padding:9px;">HSN</th>
+          <th style="padding:9px;">Qty</th>
+          ${docType === 'RECEIPT' ? '<th style="padding:9px;text-align:right;">Unit</th><th style="padding:9px;">GST</th><th style="padding:9px;text-align:right;">Amount</th>' : '<th style="padding:9px;">Packed</th>'}
         </tr>
       </thead>
       <tbody>${rowsHtml}</tbody>
     </table>
 
-    <div style="margin-top:20px;margin-left:auto;max-width:260px;font-size:13px;">
-      <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Subtotal</span><span>${formatPaiseToINR(subtotal)}</span></div>
-      <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>GST Tax</span><span>${formatPaiseToINR(tax)}</span></div>
-      <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Shipping</span><span>${ship === 0 ? 'Free' : formatPaiseToINR(ship)}</span></div>
-      ${discount > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;color:#047857;"><span>Discount</span><span>-${formatPaiseToINR(discount)}</span></div>` : ''}
-      <div style="display:flex;justify-content:space-between;padding:10px 0 0;border-top:2px solid #174030;font-size:16px;font-weight:800;color:#174030;"><span>Total Paid</span><span>${formatPaiseToINR(order.totalPaise)}</span></div>
-    </div>
+    ${
+      docType === 'RECEIPT'
+        ? `<div style="margin-top:18px;margin-left:auto;max-width:260px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Subtotal</span><span>${formatPaiseToINR(subtotal)}</span></div>
+            <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>GST Tax</span><span>${formatPaiseToINR(tax)}</span></div>
+            <div style="display:flex;justify-content:space-between;padding:4px 0;"><span>Shipping</span><span>${ship === 0 ? 'Free' : formatPaiseToINR(ship)}</span></div>
+            ${discount > 0 ? `<div style="display:flex;justify-content:space-between;padding:4px 0;color:#047857;"><span>Discount</span><span>-${formatPaiseToINR(discount)}</span></div>` : ''}
+            <div style="display:flex;justify-content:space-between;padding:10px 0 0;border-top:2px solid #174030;font-size:15px;font-weight:800;color:#174030;"><span>Total Paid</span><span>${formatPaiseToINR(order.totalPaise)}</span></div>
+          </div>`
+        : `<div style="margin-top:24px;display:flex;justify-content:space-between;font-size:12px;color:#3f4b44;">
+            <div>Packed By: ___________________</div>
+            <div>Pharmacist Check: ___________________</div>
+          </div>`
+    }
 
-    <div style="margin-top:28px;border-top:1px solid #e5dac6;padding-top:12px;font-size:11px;color:#647069;text-align:center;">
-      Computer-generated receipt from Punjab Ayurved College’s Pharmacy. Thank you for trusting us.
+    <div style="margin-top:26px;border-top:1px solid #e5dac6;padding-top:12px;font-size:11px;color:#647069;text-align:center;">
+      Computer-generated ${docType === 'PACKING_SLIP' ? 'packing slip' : 'receipt'} from Punjab Ayurved College’s Pharmacy.
+    </div>
     </div>
   </div>
   <script>window.onload = function(){ window.print(); };</script>
@@ -285,11 +304,26 @@ function PortalInner() {
     win.document.close();
   }
 
+  async function cancelPatientOrder(order: OrderRow) {
+    if (!window.confirm(`Cancel order ${order.orderNumber}? Allocated stock (if any) will be restored and prepaid orders will initiate a refund.`)) {
+      return;
+    }
+    setDoctorMsg('');
+    try {
+      await webApi.post(`/orders/${order.id}/cancel`, { reason: 'Cancelled by patient in portal' });
+      setDoctorMsg(`Order ${order.orderNumber} cancelled.`);
+      loadPortalData();
+    } catch (err) {
+      setDoctorMsg(err instanceof Error ? err.message : 'Unable to cancel order.');
+    }
+  }
+
   function downloadPrescription(c: ConsultationRow) {
     if (!c.prescription) return;
     const win = window.open('', '_blank', 'width=820,height=920');
     if (!win) return;
     const origin = window.location.origin;
+    const isTestMode = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     const medsHtml = (c.prescription.items || [])
       .map(
         (m, idx) => `
@@ -304,31 +338,44 @@ function PortalInner() {
       )
       .join('');
     win.document.write(`<!doctype html>
-<html><head><meta charset="utf-8"><title>e-Rx ${escapeHtml(c.prescription.rxNumber)}</title></head>
-<body style="font-family:Segoe UI,system-ui,sans-serif;color:#1e2521;margin:0;padding:32px;background:#faf6ee;">
-  <div style="max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:32px;">
-    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:18px;">
+<html><head><meta charset="utf-8"><title>e-Rx ${escapeHtml(c.prescription.rxNumber)}</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  thead { display: table-header-group; }
+  tr { page-break-inside: avoid; }
+</style></head>
+<body style="font-family:'Noto Sans Devanagari','Noto Sans Gurmukhi','Segoe UI',system-ui,sans-serif;color:#1e2521;margin:0;padding:24px;background:#faf6ee;">
+  <div style="position:relative;max-width:740px;margin:0 auto;background:#fff;border:1px solid #e5dac6;border-radius:16px;padding:28px;overflow:hidden;">
+    ${isTestMode ? `<div style="position:fixed;top:45%;left:50%;transform:translate(-50%,-50%) rotate(-30deg);font-size:38px;font-weight:800;color:rgba(185,28,28,0.12);white-space:nowrap;pointer-events:none;z-index:0;">TEST ONLY — NOT VALID FOR TREATMENT</div>` : ''}
+    <div style="position:relative;z-index:1;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #174030;padding-bottom:16px;">
       <div style="display:flex;align-items:center;gap:14px;">
-        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:72px;height:72px;object-fit:contain;" />
+        <img src="${origin}/pamch-logo.png?v=2" alt="PAMCH" style="width:70px;height:70px;object-fit:contain;" />
         <div>
-          <h1 style="margin:0;font-family:Georgia,serif;font-size:20px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
-          <p style="margin:3px 0 0;font-size:12px;color:#647069;">Signed Ayurvedic e-Prescription (Telemedicine)</p>
-          ${process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ? '<p style="margin:8px 0 0;padding:6px 10px;border:2px dashed #b91c1c;background:#fef2f2;color:#991b1b;font-weight:700;font-size:11px;letter-spacing:0.5px;">TEST ONLY — NOT VALID FOR TREATMENT</p>' : ''}
+          <h1 style="margin:0;font-family:Georgia,serif;font-size:19px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
+          <p style="margin:2px 0 0;font-size:11px;color:#647069;">Punjab Ayurved College’s Pharmacy · ${escapeHtml(INSTITUTION_FACTS.address)}</p>
+          <p style="margin:2px 0 0;font-size:11px;color:#174030;font-weight:600;">Signed Ayurvedic e-Prescription (ASU Telemedicine Guidelines)</p>
+          ${isTestMode ? '<p style="margin:8px 0 0;padding:6px 10px;border:2px dashed #b91c1c;background:#fef2f2;color:#991b1b;font-weight:700;font-size:11px;letter-spacing:0.5px;">TEST ONLY — NOT VALID FOR TREATMENT</p>' : ''}
         </div>
       </div>
       <div style="text-align:right;font-size:12px;">
         <div style="font-weight:700;color:#174030;">Rx ${escapeHtml(c.prescription.rxNumber)}</div>
         <div style="color:#647069;">${escapeHtml(formatDateTimeIST(c.createdAt))}</div>
+        <div style="font-size:10px;color:#647069;margin-top:2px;">Consult ID: ${escapeHtml(c.id.slice(0, 8).toUpperCase())}</div>
       </div>
     </div>
-    <p style="font-size:13px;margin:18px 0;"><strong>Patient:</strong> ${escapeHtml(user?.fullName || 'Patient')}</p>
-    <table style="width:100%;border-collapse:collapse;font-size:13px;">
-      <thead><tr style="background:#eff5f1;color:#174030;"><th style="padding:10px;text-align:left;">#</th><th style="padding:10px;text-align:left;">Medicine</th><th style="padding:10px;text-align:left;">Dosage</th><th style="padding:10px;text-align:left;">Frequency</th><th style="padding:10px;">Duration</th><th style="padding:10px;">Qty</th></tr></thead>
+    <div style="display:flex;justify-content:space-between;font-size:12px;margin:16px 0;padding:10px 12px;background:#faf6ee;border-radius:10px;">
+      <div><strong>Patient:</strong> ${escapeHtml(user?.fullName || 'Patient')}</div>
+      <div><strong>Age:</strong> ${c.patientAgeYears ?? '—'} yrs</div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+      <thead><tr style="background:#eff5f1;color:#174030;"><th style="padding:9px;text-align:left;">#</th><th style="padding:9px;text-align:left;">Medicine</th><th style="padding:9px;text-align:left;">Dosage</th><th style="padding:9px;text-align:left;">Frequency</th><th style="padding:9px;">Duration</th><th style="padding:9px;">Qty</th></tr></thead>
       <tbody>${medsHtml}</tbody>
     </table>
     <div style="margin-top:24px;padding:12px;background:#eff5f1;border-radius:10px;font-size:11px;color:#174030;">
       <strong>QR Verification Token:</strong> <code>${escapeHtml(c.prescription.qrToken)}</code><br/>
       Verify authenticity at ${escapeHtml(origin)}/prescriptions/verify?token=${escapeHtml(c.prescription.qrToken)}
+    </div>
     </div>
   </div>
   <script>window.onload = function(){ window.print(); };</script>
@@ -771,7 +818,16 @@ function PortalInner() {
                           </span>
                         ) : null}
                       </p>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        {['PENDING_RX_REVIEW', 'RX_APPROVED', 'AWAITING_PAYMENT', 'PAID', 'BATCH_ALLOCATED', 'PACKED'].includes(o.status) && (
+                          <button
+                            type="button"
+                            onClick={() => cancelPatientOrder(o)}
+                            className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100"
+                          >
+                            Cancel
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(o)}
@@ -782,7 +838,14 @@ function PortalInner() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => downloadOrderReceipt(o)}
+                          onClick={() => downloadOrderReceipt(o, 'PACKING_SLIP')}
+                          className="btn-secondary gap-1 !px-3 !py-1.5 !text-xs"
+                        >
+                          Packing Slip
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadOrderReceipt(o, 'RECEIPT')}
                           className="btn-primary gap-1 !px-3 !py-1.5 !text-xs"
                         >
                           <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -873,8 +936,11 @@ function PortalInner() {
                           </ul>
                         )}
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <Link href="/pharmacy" className="font-semibold text-forest-900 underline">
-                            Order Prescribed Medicines Home →
+                          <Link
+                            href={`/pharmacy?rx=${encodeURIComponent(c.prescription.id)}`}
+                            className="font-semibold text-forest-900 underline"
+                          >
+                            Order Prescribed Medicines →
                           </Link>
                           <button
                             type="button"

@@ -130,6 +130,82 @@ export class AdminService {
     };
   }
 
+  /**
+   * Exports aggregate order summary CSV (zero clinical notes or identifiable health data).
+   * Audit-logged on every export.
+   */
+  async exportOrdersCsv(days = 30, actor: AuthenticatedUser): Promise<string> {
+    const windowDays = Math.min(Math.max(Number.isFinite(days) ? Math.floor(days) : 30, 1), 365);
+    const rangeStart = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
+    const orders = await this.prisma.order.findMany({
+      where: { createdAt: { gte: rangeStart } },
+      select: {
+        orderNumber: true,
+        status: true,
+        paymentMethod: true,
+        subtotalPaise: true,
+        taxPaise: true,
+        shippingPaise: true,
+        totalPaise: true,
+        city: true,
+        state: true,
+        pincode: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 2000,
+    });
+
+    await this.audit.log({
+      actorUserId: actor.id,
+      actorRoles: actor.roles,
+      action: 'ORDERS_CSV_EXPORTED',
+      resourceType: 'Order',
+      metadata: { windowDays, rowCount: orders.length },
+    });
+
+    const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const header = [
+      'Order Number',
+      'Date (UTC)',
+      'Status',
+      'Payment Method',
+      'Subtotal (INR)',
+      'Tax (INR)',
+      'Shipping (INR)',
+      'Total (INR)',
+      'City',
+      'State',
+      'Pincode',
+      'Mode',
+    ].join(',');
+    const isSimulated =
+      process.env.NODE_ENV !== 'production' ||
+      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ||
+      !process.env.RAZORPAY_KEY_ID ||
+      process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
+    const modeLabel = isSimulated ? 'SIMULATED_TEST' : 'LIVE';
+    const rows = orders.map((o) =>
+      [
+        o.orderNumber,
+        o.createdAt.toISOString(),
+        o.status,
+        o.paymentMethod,
+        (o.subtotalPaise / 100).toFixed(2),
+        (o.taxPaise / 100).toFixed(2),
+        (o.shippingPaise / 100).toFixed(2),
+        (o.totalPaise / 100).toFixed(2),
+        o.city,
+        o.state,
+        o.pincode,
+        modeLabel,
+      ]
+        .map(esc)
+        .join(','),
+    );
+    return [header, ...rows].join('\n');
+  }
+
   listUsers() {
     return this.prisma.user.findMany({
       where: { deletedAt: null },

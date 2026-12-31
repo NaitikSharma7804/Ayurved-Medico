@@ -20,6 +20,9 @@ export function SiteHeader() {
   const [open, setOpen] = useState(false);
 
   const isDoctor = Boolean(user?.roles?.includes('DOCTOR'));
+  const isPharmacist = Boolean(
+    user?.roles?.some((r) => ['PHARMACIST', 'STORE_MANAGER'].includes(r)),
+  );
   const isAdmin = Boolean(
     user?.roles?.some((r) => ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'CONTENT_EDITOR'].includes(r)),
   );
@@ -27,22 +30,31 @@ export function SiteHeader() {
   // Strict common-sense navigation per role
   const navLinks: NavLink[] = isDoctor
     ? [
-        { href: '/portal', label: locale === 'hi' ? 'डॉक्टर डेस्क' : 'Doctor Desk' },
-        { href: '/prescriptions/verify', label: locale === 'hi' ? 'पर्ची सत्यापन' : 'Verify Rx' },
+        { href: '/portal', label: locale === 'hi' ? 'डॉक्टर डेस्क' : locale === 'pa' ? 'ਡਾਕਟਰ ਡੈਸਕ' : 'Doctor Desk' },
+        { href: '/prescriptions/verify', label: locale === 'hi' ? 'पर्ची सत्यापन' : locale === 'pa' ? 'ਪਰਚੀ ਜਾਂਚ' : 'Verify Rx' },
       ]
     : isAdmin
-      ? [{ href: '/admin', label: locale === 'hi' ? 'एडमिन कंसोल' : 'Admin Console' }]
-      : user
+      ? [
+          { href: '/admin', label: locale === 'hi' ? 'एडमिन कंसोल' : locale === 'pa' ? 'ਐਡਮਿਨ ਕੰਸੋਲ' : 'Admin Console' },
+          { href: '/pharmacist', label: locale === 'hi' ? 'फार्मासिस्ट डेस्क' : locale === 'pa' ? 'ਫਾਰਮਾਸਿਸਟ ਡੈਸਕ' : 'Pharmacist Desk' },
+        ]
+      : isPharmacist
         ? [
-            { href: '/free-consultation', label: t.nav.freeConsult },
+            { href: '/pharmacist', label: locale === 'hi' ? 'फार्मासिस्ट डेस्क' : locale === 'pa' ? 'ਫਾਰਮਾਸਿਸਟ ਡੈਸਕ' : 'Pharmacist Desk' },
             { href: '/pharmacy', label: t.nav.pharmacy },
-            { href: '/portal', label: t.nav.portal },
+            { href: '/prescriptions/verify', label: locale === 'hi' ? 'पर्ची सत्यापन' : locale === 'pa' ? 'ਪਰਚੀ ਜਾਂਚ' : 'Verify Rx' },
           ]
-        : [
-            { href: '/free-consultation', label: t.nav.freeConsult },
-            { href: '/pharmacy', label: t.nav.pharmacy },
-            { href: '/prescriptions/verify', label: locale === 'hi' ? 'पर्ची सत्यापन' : 'Verify Rx' },
-          ];
+        : user
+          ? [
+              { href: '/free-consultation', label: t.nav.freeConsult },
+              { href: '/pharmacy', label: t.nav.pharmacy },
+              { href: '/portal', label: t.nav.portal },
+            ]
+          : [
+              { href: '/free-consultation', label: t.nav.freeConsult },
+              { href: '/pharmacy', label: t.nav.pharmacy },
+              { href: '/prescriptions/verify', label: locale === 'hi' ? 'पर्ची सत्यापन' : locale === 'pa' ? 'ਪਰਚੀ ਜਾਂਚ' : 'Verify Rx' },
+            ];
 
   async function handleLogout() {
     await logout();
@@ -50,7 +62,7 @@ export function SiteHeader() {
     router.push('/');
   }
 
-  const profileHref = isAdmin ? '/admin' : '/portal';
+  const profileHref = isAdmin ? '/admin' : isPharmacist ? '/pharmacist' : '/portal';
 
   return (
     <header className="sticky top-0 z-40 border-b border-cream-300 bg-cream-50/95 backdrop-blur">

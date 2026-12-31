@@ -127,6 +127,12 @@ export class ConsultationsController {
     return this.consultations.listPrescriptions(user);
   }
 
+  @Roles('PATIENT')
+  @Get('prescriptions/:id/order-preview')
+  orderPreview(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.consultations.getPrescriptionOrderPreview(id, user);
+  }
+
   @Public()
   @Get('prescriptions/verify/:qrToken')
   verifyQr(@Param('qrToken') qrToken: string) {

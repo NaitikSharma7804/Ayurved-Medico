@@ -123,4 +123,45 @@ export class PharmacyController {
   alerts() {
     return this.pharmacy.getAlerts();
   }
+
+  @Roles('PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
+  @Get('dashboard-stats')
+  dashboardStats() {
+    return this.pharmacy.getPharmacistDashboardStats();
+  }
+
+  @Roles('PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
+  @Get('inventory')
+  inventory() {
+    return this.pharmacy.listInventory();
+  }
+
+  @Roles('PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
+  @Patch('products/:id')
+  updateProduct(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      nameEn?: string;
+      nameHi?: string;
+      sellingPricePaise?: number;
+      mrpPaise?: number;
+      isPublished?: boolean;
+      directions?: string;
+      cautions?: string;
+    },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.pharmacy.updateProduct(id, body, user);
+  }
+
+  @Roles('PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
+  @Post('batches/:batchId/adjust')
+  adjustBatch(
+    @Param('batchId') batchId: string,
+    @Body() body: { deltaQty: number; reason: string },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.pharmacy.adjustBatchStock(batchId, body, user);
+  }
 }

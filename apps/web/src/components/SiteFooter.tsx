@@ -8,6 +8,9 @@ import { useAuth } from './AuthProvider';
 export function SiteFooter() {
   const { user } = useAuth();
   const isDoctor = Boolean(user?.roles?.includes('DOCTOR'));
+  const isPharmacist = Boolean(
+    user?.roles?.some((r) => ['PHARMACIST', 'STORE_MANAGER'].includes(r)),
+  );
   const isAdmin = Boolean(
     user?.roles?.some((r) => ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'CONTENT_EDITOR'].includes(r)),
   );
@@ -47,6 +50,13 @@ export function SiteFooter() {
             ) : isAdmin ? (
               <>
                 <li><Link href="/admin" className="hover:text-white">Admin Console</Link></li>
+                <li><Link href="/pharmacist" className="hover:text-white">Pharmacist Desk</Link></li>
+              </>
+            ) : isPharmacist ? (
+              <>
+                <li><Link href="/pharmacist" className="hover:text-white">Pharmacist Desk</Link></li>
+                <li><Link href="/pharmacy" className="hover:text-white">Pharmacy Catalogue</Link></li>
+                <li><Link href="/prescriptions/verify" className="hover:text-white">Verify e-Prescription QR</Link></li>
               </>
             ) : (
               <>

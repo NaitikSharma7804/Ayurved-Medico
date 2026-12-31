@@ -70,6 +70,16 @@ export class OrdersController {
     return this.orders.updateOrderStatus(id, body, user);
   }
 
+  @Roles('PATIENT', 'PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
+  @Post(':id/cancel')
+  cancel(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.orders.cancelOrder(id, body?.reason || 'Cancelled by user', user);
+  }
+
   @Roles('STORE_MANAGER', 'SUPER_ADMIN')
   @Post(':id/ship')
   ship(

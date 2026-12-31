@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { assignRoleSchema } from '@pamch/schemas';
 import type { RoleCode } from '@prisma/client';
@@ -16,6 +16,14 @@ export class AdminController {
   @Get('admin/analytics')
   analytics(@Query('days') days?: string) {
     return this.admin.getAnalytics(days ? Number(days) : 30);
+  }
+
+  @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="pamch-orders-report.csv"')
+  @Get('admin/reports/orders.csv')
+  ordersCsv(@Query('days') days: string | undefined, @CurrentUser() user: AuthenticatedUser) {
+    return this.admin.exportOrdersCsv(days ? Number(days) : 30, user);
   }
 
   @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')

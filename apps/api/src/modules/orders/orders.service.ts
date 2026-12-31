@@ -9,6 +9,7 @@ import { PrismaService } from '../../common/prisma.service';
 import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
 import { PharmacyService } from '../pharmacy/pharmacy.service';
+import { isOrderTransitionAllowed, MockShippingProvider } from '../../common/providers';
 
 @Injectable()
 export class OrdersService {
@@ -308,10 +309,20 @@ export class OrdersService {
             `Insufficient unexpired, non-recalled batch stock for ${item.productName}`,
           );
         }
-        await tx.batch.update({
-          where: { id: batch.id },
+        const dec = await tx.batch.updateMany({
+          where: {
+            id: batch.id,
+            isRecalled: false,
+            expiryDate: { gt: new Date() },
+            availableQty: { gte: item.quantity },
+          },
           data: { availableQty: { decrement: item.quantity } },
         });
+        if (dec.count === 0) {
+          throw new BadRequestException(
+            `Concurrent stock conflict for ${item.productName}. Please retry batch allocation.`,
+          );
+        }
         await tx.orderItem.update({
           where: { id: item.id },
           data: { batchId: batch.id },
@@ -375,6 +386,11 @@ export class OrdersService {
   ) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Order not found');
+    if (!isOrderTransitionAllowed(order.status, input.status)) {
+      throw new BadRequestException(
+        `Invalid order status transition: ${order.status} → ${input.status}`,
+      );
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const nextOrder = await tx.order.update({
@@ -417,16 +433,98 @@ export class OrdersService {
     return updated;
   }
 
+  async cancelOrder(orderId: string, reason: string, actor: AuthenticatedUser) {
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { patient: { select: { userId: true } }, items: true, payments: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+
+    const isStaff = actor.roles.some((r) =>
+      ['PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN'].includes(r),
+    );
+    if (!isStaff && order.patient.userId !== actor.id) {
+      throw new ForbiddenException('You can only cancel your own order.');
+    }
+    if (!isOrderTransitionAllowed(order.status, 'CANCELLED')) {
+      throw new BadRequestException(
+        `Order in status ${order.status} cannot be cancelled.`,
+      );
+    }
+
+    const cancelled = await this.prisma.$transaction(async (tx) => {
+      const updated = await tx.order.update({
+        where: { id: orderId },
+        data: { status: 'CANCELLED' },
+      });
+
+      for (const item of order.items) {
+        if (!item.batchId) continue;
+        await tx.batch.update({
+          where: { id: item.batchId },
+          data: { availableQty: { increment: item.quantity } },
+        });
+        await tx.inventoryMovement.create({
+          data: {
+            batchId: item.batchId,
+            type: 'RETURNED',
+            quantity: item.quantity,
+            referenceId: order.id,
+            reason: `Restored on cancel of ${order.orderNumber}: ${reason}`,
+            actorUserId: actor.id,
+          },
+        });
+        if (order.prescriptionId) {
+          await tx.prescriptionItem.updateMany({
+            where: {
+              prescriptionId: order.prescriptionId,
+              productId: item.productId,
+              dispensedQty: { gte: item.quantity },
+            },
+            data: { dispensedQty: { decrement: item.quantity } },
+          });
+        }
+      }
+
+      const captured = order.payments.find((p) => p.status === 'CAPTURED');
+      if (captured) {
+        await tx.refund.create({
+          data: {
+            orderId: order.id,
+            amountPaise: captured.amountPaise,
+            reason: `Cancellation refund: ${reason}`,
+            status: 'INITIATED',
+          },
+        });
+      }
+      return updated;
+    });
+
+    await this.audit.log({
+      actorUserId: actor.id,
+      actorRoles: actor.roles,
+      action: 'ORDER_CANCELLED',
+      resourceType: 'Order',
+      resourceId: orderId,
+      metadata: { reason },
+    });
+    return cancelled;
+  }
+
   async createShipment(orderId: string, courierName: string, actor: AuthenticatedUser) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Order not found');
-    const trackingNumber = `SHP-${Date.now()}-${this.crypto.randomToken(3).toUpperCase()}`;
+    const mockResult = await new MockShippingProvider().createShipment({
+      orderNumber: order.orderNumber,
+      pincode: order.pincode,
+      courierName,
+    });
     const shipment = await this.prisma.$transaction([
       this.prisma.shipment.create({
         data: {
           orderId,
-          courierName: courierName || 'Shiprocket [SANDBOX]',
-          trackingNumber,
+          courierName: mockResult.courierName,
+          trackingNumber: mockResult.trackingNumber,
           status: 'LABEL_CREATED',
         },
       }),
@@ -435,12 +533,16 @@ export class OrdersService {
     await this.audit.log({
       actorUserId: actor.id,
       actorRoles: actor.roles,
-      action: 'ORDER_SHIPPED',
+      action: 'ORDER_SHIPPED_MOCK',
       resourceType: 'Order',
       resourceId: orderId,
-      metadata: { trackingNumber },
+      metadata: { trackingNumber: mockResult.trackingNumber, simulated: true },
     });
-    return shipment[0];
+    return {
+      ...shipment[0],
+      simulated: mockResult.simulated,
+      labelNote: mockResult.labelNote,
+    };
   }
 
   /**

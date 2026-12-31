@@ -619,6 +619,166 @@ export class ConsultationsService {
     });
   }
 
+  /**
+   * Matches prescribed medicines to verified pharmacy catalogue items for
+   * authenticated owning patient. Never auto-substitutes; flags ambiguous or
+   * out-of-stock matches for pharmacist review.
+   */
+  async getPrescriptionOrderPreview(rxId: string, user: AuthenticatedUser) {
+    const patient = await this.prisma.patientProfile.findUnique({ where: { userId: user.id } });
+    if (!patient) throw new ForbiddenException('Patient profile not found');
+
+    const rx = await this.prisma.prescription.findUnique({
+      where: { id: rxId },
+      include: {
+        doctor: {
+          select: {
+            registrationNo: true,
+            qualification: true,
+            user: { select: { fullName: true } },
+          },
+        },
+        items: true,
+      },
+    });
+    if (!rx || rx.patientId !== patient.id) {
+      throw new ForbiddenException('Prescription not found or does not belong to you');
+    }
+
+    const now = new Date();
+    const publishedProducts = await this.prisma.product.findMany({
+      where: {
+        isPublished: true,
+        copyApprovedByPharmacist: true,
+        deletedAt: null,
+      },
+      include: {
+        category: { select: { slug: true, nameEn: true, nameHi: true } },
+        batches: {
+          where: { isRecalled: false, expiryDate: { gt: now }, availableQty: { gt: 0 } },
+          select: { batchNumber: true, expiryDate: true, availableQty: true },
+          orderBy: { expiryDate: 'asc' },
+        },
+      },
+    });
+
+    const matches = rx.items.map((item) => {
+      const remainingQty = Math.max(0, item.prescribedQty - item.dispensedQty);
+      if (remainingQty === 0) {
+        return {
+          prescriptionItemId: item.id,
+          medicineName: item.medicineName,
+          dosage: item.dosage,
+          prescribedQty: item.prescribedQty,
+          dispensedQty: item.dispensedQty,
+          remainingQty: 0,
+          status: 'ALREADY_DISPENSED' as const,
+          product: null,
+          availableStock: 0,
+          note: 'Full prescribed quantity already dispensed.',
+        };
+      }
+
+      let candidate = item.productId
+        ? publishedProducts.find((p) => p.id === item.productId) || null
+        : null;
+      let ambiguous = false;
+
+      if (!candidate) {
+        const lower = item.medicineName.trim().toLowerCase();
+        const exactMatches = publishedProducts.filter(
+          (p) => p.nameEn.trim().toLowerCase() === lower || (p.nameHi && p.nameHi.trim().toLowerCase() === lower),
+        );
+        if (exactMatches.length === 1) {
+          candidate = exactMatches[0];
+        } else if (exactMatches.length > 1) {
+          ambiguous = true;
+        }
+      }
+
+      if (ambiguous) {
+        return {
+          prescriptionItemId: item.id,
+          medicineName: item.medicineName,
+          dosage: item.dosage,
+          prescribedQty: item.prescribedQty,
+          dispensedQty: item.dispensedQty,
+          remainingQty,
+          status: 'AMBIGUOUS' as const,
+          product: null,
+          availableStock: 0,
+          note: 'Multiple catalogue matches found — pharmacist review required.',
+        };
+      }
+
+      if (!candidate) {
+        return {
+          prescriptionItemId: item.id,
+          medicineName: item.medicineName,
+          dosage: item.dosage,
+          prescribedQty: item.prescribedQty,
+          dispensedQty: item.dispensedQty,
+          remainingQty,
+          status: 'UNAVAILABLE' as const,
+          product: null,
+          availableStock: 0,
+          note: 'Not currently in pharmacy catalogue. No automatic substitution performed.',
+        };
+      }
+
+      const availableStock = candidate.batches.reduce((s, b) => s + b.availableQty, 0);
+      if (availableStock <= 0) {
+        return {
+          prescriptionItemId: item.id,
+          medicineName: item.medicineName,
+          dosage: item.dosage,
+          prescribedQty: item.prescribedQty,
+          dispensedQty: item.dispensedQty,
+          remainingQty,
+          status: 'OUT_OF_STOCK' as const,
+          product: candidate,
+          availableStock: 0,
+          note: 'Currently out of unexpired stock.',
+        };
+      }
+
+      const suggestedQty = Math.min(remainingQty, availableStock);
+      return {
+        prescriptionItemId: item.id,
+        medicineName: item.medicineName,
+        dosage: item.dosage,
+        prescribedQty: item.prescribedQty,
+        dispensedQty: item.dispensedQty,
+        remainingQty,
+        suggestedQty,
+        status: 'MATCHED' as const,
+        product: candidate,
+        availableStock,
+        note:
+          suggestedQty < remainingQty
+            ? `Only ${availableStock} pack(s) currently in stock.`
+            : 'Exact match ready to add to cart.',
+      };
+    });
+
+    await this.audit.log({
+      actorUserId: user.id,
+      actorRoles: user.roles,
+      action: 'PRESCRIPTION_ORDER_PREVIEW_VIEWED',
+      resourceType: 'Prescription',
+      resourceId: rx.id,
+    });
+
+    return {
+      prescriptionId: rx.id,
+      rxNumber: rx.rxNumber,
+      issuedAt: rx.issuedAt,
+      doctor: rx.doctor,
+      simulated: process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true',
+      matches,
+    };
+  }
+
   async claimConsultation(id: string, user: AuthenticatedUser) {
     const doctor = await this.requireVerifiedDoctor(user.id);
     const consult = await this.prisma.consultation.findUnique({ where: { id } });

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { formatDateTimeIST, formatPaiseToINR } from '@pamch/i18n';
 import { useAuth } from '@/components/AuthProvider';
-import { webApi } from '@/lib/api';
+import { webApi, getApiBaseUrl } from '@/lib/api';
 
 interface Setting {
   key: string;
@@ -184,6 +184,31 @@ export default function AdminPage() {
     [orders, statusFilter],
   );
 
+  async function exportOrdersCsv() {
+    setFeedback(null);
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/admin/reports/orders.csv?days=${analyticsDays}`, {
+        credentials: 'include',
+      });
+      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `pamch-orders-${analyticsDays}d.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setFeedback({ ok: true, text: `Exported ${analyticsDays}d orders CSV report (zero clinical PII).` });
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to export orders CSV.',
+      });
+    }
+  }
+
   async function toggleSetting(key: string, currentValue: string) {
     setFeedback(null);
     const nextValue = currentValue === 'true' ? 'false' : 'true';
@@ -272,7 +297,8 @@ export default function AdminPage() {
             Process incoming medicine orders, update dispatch tracking, and manage store switches.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Link href="/pharmacist" className="btn-secondary">Pharmacist Desk</Link>
           <button type="button" onClick={loadDashboard} className="btn-secondary">
             Refresh
           </button>
@@ -315,8 +341,13 @@ export default function AdminPage() {
                     Live database aggregates (no identifiable patient medical records). Last {analytics.windowDays} days.
                   </p>
                 </div>
-                <div className="flex gap-1.5 text-xs font-semibold">
-                  {[7, 30, 90].map((d) => (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                  {[
+                    { d: 1, label: 'Today' },
+                    { d: 7, label: '7d' },
+                    { d: 30, label: '30d' },
+                    { d: 90, label: '90d' },
+                  ].map(({ d, label }) => (
                     <button
                       key={d}
                       type="button"
@@ -327,9 +358,16 @@ export default function AdminPage() {
                           : 'border border-cream-300 bg-cream-50 text-ink-700 hover:bg-cream-200'
                       }`}
                     >
-                      {d}d
+                      {label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={exportOrdersCsv}
+                    className="ml-1 rounded-full border border-forest-900/25 bg-forest-50 px-3 py-1 text-forest-900 transition hover:bg-forest-100"
+                  >
+                    Export Orders CSV
+                  </button>
                 </div>
               </div>
 

@@ -2,8 +2,9 @@
 
 import { usePhoneOtp } from '@/components/PhoneOtp';
 import { PatientFields, patientDetails } from '@/components/PatientFields';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   CheckCircle2,
   CreditCard,
@@ -78,7 +79,37 @@ declare global {
   }
 }
 
-export default function PharmacyPage() {
+interface RxMatchRow {
+  prescriptionItemId: string;
+  medicineName: string;
+  dosage: string;
+  prescribedQty: number;
+  dispensedQty: number;
+  remainingQty: number;
+  suggestedQty?: number;
+  status: 'MATCHED' | 'OUT_OF_STOCK' | 'AMBIGUOUS' | 'UNAVAILABLE' | 'ALREADY_DISPENSED';
+  product: PharmacyProduct | null;
+  availableStock: number;
+  note: string;
+}
+
+interface RxOrderPreview {
+  prescriptionId: string;
+  rxNumber: string;
+  issuedAt: string;
+  simulated: boolean;
+  doctor: {
+    registrationNo: string;
+    qualification: string;
+    user: { fullName: string };
+  };
+  matches: RxMatchRow[];
+}
+
+function PharmacyInner() {
+  const searchParams = useSearchParams();
+  const rxParam = searchParams.get('rx');
+  const appliedRxRef = useRef<string | null>(null);
   const { locale } = useLanguage();
   const { user: authUser, setUser: setAuthUser } = useAuth();
   const isStaffNoCart = Boolean(
@@ -86,6 +117,12 @@ export default function PharmacyPage() {
   );
   const [products, setProducts] = useState<PharmacyProduct[]>([]);
   const [storeLive, setStoreLive] = useState<boolean>(true);
+  const [controlledTestingMode, setControlledTestingMode] = useState<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [rxPreview, setRxPreview] = useState<RxOrderPreview | null>(null);
+  const [rxError, setRxError] = useState<string>('');
+  const [rxLoading, setRxLoading] = useState<boolean>(false);
+  const [linkedRxId, setLinkedRxId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string>('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -147,12 +184,24 @@ export default function PharmacyPage() {
       setLoading(true);
       setLoadError('');
       try {
-        const res = await webApi.get<{ storeLive: boolean; products: PharmacyProduct[] }>(
-          '/pharmacy/products',
-        );
+        const [res, st] = await Promise.all([
+          webApi.get<{ storeLive: boolean; products: PharmacyProduct[] }>('/pharmacy/products'),
+          webApi
+            .get<{
+              pharmacyStoreLive: boolean;
+              codEnabled: boolean;
+              controlledTestingMode?: boolean;
+              notice?: string | null;
+            }>('/pharmacy/status')
+            .catch(() => null),
+        ]);
         if (!cancelled) {
           setStoreLive(res.storeLive);
           setProducts(res.products ?? []);
+          if (st) {
+            setControlledTestingMode(Boolean(st.controlledTestingMode));
+            setStatusNotice(st.notice ?? null);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -169,6 +218,64 @@ export default function PharmacyPage() {
       cancelled = true;
     };
   }, []);
+
+  // Load authenticated prescription match preview when arriving via /pharmacy?rx=<id>
+  useEffect(() => {
+    if (!rxParam || isStaffNoCart) return;
+    if (!authUser) {
+      setRxError('Please sign in with the patient account that owns this prescription to load prescribed medicines.');
+      return;
+    }
+    let cancelled = false;
+    setRxLoading(true);
+    setRxError('');
+    webApi
+      .get<RxOrderPreview>(`/prescriptions/${encodeURIComponent(rxParam)}/order-preview`)
+      .then((preview) => {
+        if (cancelled) return;
+        setRxPreview(preview);
+        setLinkedRxId(preview.prescriptionId);
+        setShipping((prev) => ({
+          ...prev,
+          prescriptionRef: prev.prescriptionRef || preview.rxNumber,
+        }));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setRxPreview(null);
+        setLinkedRxId(null);
+        setRxError(err instanceof Error ? err.message : 'Unable to verify this prescription.');
+      })
+      .finally(() => {
+        if (!cancelled) setRxLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rxParam, authUser, isStaffNoCart]);
+
+  function applyMatchedRxToCart() {
+    if (!rxPreview || appliedRxRef.current === rxPreview.prescriptionId) return;
+    const toAdd = rxPreview.matches.filter(
+      (m): m is RxMatchRow & { product: PharmacyProduct; suggestedQty: number } =>
+        m.status === 'MATCHED' && Boolean(m.product) && (m.suggestedQty ?? 0) > 0,
+    );
+    if (toAdd.length === 0) return;
+    setCart((prev) => {
+      const next = [...prev];
+      for (const m of toAdd) {
+        const idx = next.findIndex((c) => c.product.id === m.product.id);
+        if (idx >= 0) {
+          next[idx] = { ...next[idx], quantity: Math.max(next[idx].quantity, m.suggestedQty) };
+        } else {
+          next.push({ product: m.product, quantity: m.suggestedQty });
+        }
+      }
+      return next;
+    });
+    appliedRxRef.current = rxPreview.prescriptionId;
+    setCartOpen(true);
+  }
 
   const categories = useMemo(() => {
     const map = new Map<string, { slug: string; nameEn: string; nameHi: string | null }>();
@@ -310,6 +417,7 @@ export default function PharmacyPage() {
           state: shipping.state,
           pincode: shipping.pincode,
           paymentMethod: shipping.paymentMethod,
+          prescriptionId: linkedRxId || undefined,
           uploadedPrescriptionKey: cartNeedsRx ? shipping.prescriptionRef || undefined : undefined,
         },
       );
@@ -483,6 +591,109 @@ export default function PharmacyPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-10">
+      {/* Controlled Testing Mode / Store Status Banner */}
+      {(controlledTestingMode || !storeLive || statusNotice) && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-5 py-3.5 text-sm text-amber-950 shadow-sm">
+          <p className="font-bold">
+            {!storeLive ? 'Pharmacy Ordering Paused' : 'CONTROLLED TESTING MODE — SIMULATED ONLY'}
+          </p>
+          <p className="mt-0.5 text-xs text-amber-900">
+            {statusNotice ||
+              'Orders, payments, and shipments on this deployment are simulated for demonstration and testing only. No real money is charged and no real medicine dispatch occurs.'}
+          </p>
+        </div>
+      )}
+
+      {/* Linked Prescription-to-Order Review Card */}
+      {rxParam && !isStaffNoCart && (
+        <section className="card-surface space-y-4 border-2 border-forest-800/30 bg-forest-50/50 p-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wider text-forest-700">
+                Prescription-to-Order Match Review
+              </p>
+              <h2 className="font-serif text-xl font-bold text-forest-900">
+                {rxPreview ? `Rx ${rxPreview.rxNumber}` : 'Checking Prescription...'}
+              </h2>
+              {rxPreview && (
+                <p className="text-xs text-ink-700">
+                  Issued by {rxPreview.doctor.user.fullName} ({rxPreview.doctor.qualification} · Reg: {rxPreview.doctor.registrationNo})
+                  {rxPreview.simulated ? ' · TEST ONLY — NOT VALID FOR TREATMENT' : ''}
+                </p>
+              )}
+            </div>
+            {rxPreview && (
+              <button
+                type="button"
+                onClick={applyMatchedRxToCart}
+                disabled={
+                  appliedRxRef.current === rxPreview.prescriptionId ||
+                  !rxPreview.matches.some((m) => m.status === 'MATCHED')
+                }
+                className="btn-primary !px-4 !py-2 !text-xs disabled:opacity-60"
+              >
+                {appliedRxRef.current === rxPreview.prescriptionId
+                  ? 'Added to Cart ✓'
+                  : 'Add Matched Medicines to Cart'}
+              </button>
+            )}
+          </div>
+
+          {rxLoading && <p className="text-sm text-ink-500">Verifying prescription ownership and catalogue stock...</p>}
+          {rxError && (
+            <div className="rounded-xl bg-red-50 px-4 py-3 text-xs font-medium text-red-900">
+              {rxError}{' '}
+              {!authUser && (
+                <Link href="/login" className="font-bold underline">Sign In →</Link>
+              )}
+            </div>
+          )}
+
+          {rxPreview && (
+            <div className="space-y-2">
+              {rxPreview.matches.map((m) => {
+                const badge =
+                  m.status === 'MATCHED'
+                    ? 'bg-emerald-100 text-emerald-900'
+                    : m.status === 'OUT_OF_STOCK' || m.status === 'AMBIGUOUS'
+                      ? 'bg-amber-100 text-amber-900'
+                      : m.status === 'ALREADY_DISPENSED'
+                        ? 'bg-blue-100 text-blue-900'
+                        : 'bg-cream-200 text-ink-700';
+                return (
+                  <div
+                    key={m.prescriptionItemId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cream-300 bg-white px-4 py-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-forest-900">
+                        {m.medicineName} <span className="font-normal text-ink-500">({m.dosage})</span>
+                      </p>
+                      <p className="text-[11px] text-ink-500">
+                        Prescribed: {m.prescribedQty} · Remaining: {m.remainingQty} · {m.note}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {m.product && (
+                        <span className="font-semibold text-forest-900">
+                          {formatPaiseToINR(m.product.sellingPricePaise)} / pack
+                        </span>
+                      )}
+                      <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${badge}`}>
+                        {m.status.replace(/_/g, ' ')}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+              <p className="text-[11px] text-ink-500">
+                No automatic substitution is ever performed. Ambiguous or unavailable medicines require pharmacist review.
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Store Hero */}
       <section className="overflow-hidden rounded-3xl bg-gradient-to-br from-forest-900 via-forest-800 to-forest-950 p-8 text-cream-50 shadow-sm sm:p-10">
         <div className="flex flex-wrap items-center justify-between gap-6">
@@ -1311,5 +1522,19 @@ export default function PharmacyPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function PharmacyPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-7xl px-4 py-10">
+          <div className="card-surface h-64 animate-pulse bg-cream-200/70" />
+        </div>
+      }
+    >
+      <PharmacyInner />
+    </Suspense>
   );
 }
