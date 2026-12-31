@@ -569,6 +569,11 @@ export class OrdersService {
     payload: { orderId: string; paymentId: string; amountPaise: number; event: string },
   ) {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET || 'rzp_webhook_secret_placeholder';
+    const isProdNonTesting =
+      process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY !== 'true';
+    if (isProdNonTesting && secret === 'rzp_webhook_secret_placeholder') {
+      throw new BadRequestException('Razorpay webhook secret is not configured.');
+    }
     if (!signature || !this.crypto.verifyHmacSha256(rawBody, signature, secret)) {
       throw new BadRequestException('Invalid webhook signature');
     }
@@ -623,8 +628,9 @@ export class OrdersService {
     let providerOrderId: string;
     let mode: 'razorpay_checkout' | 'sandbox_simulator' = 'razorpay_checkout';
 
+    const controlledTesting = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     if (isPlaceholder) {
-      if (process.env.NODE_ENV === 'production') {
+      if (process.env.NODE_ENV === 'production' && !controlledTesting) {
         throw new BadRequestException('Razorpay keys are not configured for production.');
       }
       mode = 'sandbox_simulator';
@@ -718,8 +724,9 @@ export class OrdersService {
     const isPlaceholder =
       !keyId || keyId === 'rzp_test_placeholder' || keySecret === 'rzp_test_secret_placeholder';
 
+    const controlledTesting = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     if (isPlaceholder) {
-      if (process.env.NODE_ENV === 'production') {
+      if (process.env.NODE_ENV === 'production' && !controlledTesting) {
         throw new BadRequestException('Sandbox simulator disabled in production');
       }
     } else {

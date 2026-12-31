@@ -32,12 +32,41 @@ export class AuthGuard implements CanActivate {
       context.getHandler(),
       context.getClass(),
     ]);
-    if (isPublic) return true;
-
     const req = context.switchToHttp().getRequest<RequestWithUser>();
     const authHeader = req.headers.authorization;
     const cookieToken = req.cookies?.pamch_access as string | undefined;
     const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : cookieToken;
+
+    if (isPublic) {
+      // Opportunistically attach req.user for public endpoints that link logged-in submissions
+      // (e.g. /support ticket creation), without ever rejecting anonymous callers.
+      if (token) {
+        try {
+          const secret = process.env.JWT_ACCESS_SECRET || 'dev-only-access-secret-minimum-32-chars';
+          const payload = await this.jwt.verifyAsync<{
+            sub: string;
+            email: string | null;
+            phone: string | null;
+            fullName: string;
+            roles: RoleCode[];
+            mfaEnabled: boolean;
+            isVerifiedDoctor?: boolean;
+          }>(token, { secret });
+          req.user = {
+            id: payload.sub,
+            email: payload.email,
+            phone: payload.phone,
+            fullName: payload.fullName,
+            roles: payload.roles,
+            mfaEnabled: payload.mfaEnabled,
+            isVerifiedDoctor: payload.isVerifiedDoctor,
+          };
+        } catch {
+          // Ignore invalid/expired token on public routes.
+        }
+      }
+      return true;
+    }
 
     if (!token) {
       throw new UnauthorizedException('Authentication required');

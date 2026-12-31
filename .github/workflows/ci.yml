@@ -6,28 +6,63 @@ on:
   pull_request:
     branches: [main, develop]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: pamch-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
           version: 9.15.4
-      - uses: actions/setup-node@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install --frozen-lockfile || pnpm install
-      - run: pnpm --filter @pamch/api prisma:generate
-      - run: pnpm --filter @pamch/api exec prisma validate
+
+      - name: Install dependencies (deterministic frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        run: pnpm --filter @pamch/api prisma:generate
+
+      - name: Validate Prisma schema
+        run: pnpm --filter @pamch/api exec prisma validate
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/pamch_ci
-      - run: pnpm --filter @pamch/i18n build
-      - run: pnpm --filter @pamch/api typecheck
-      - run: pnpm --filter @pamch/web typecheck
-      - run: pnpm --filter @pamch/mobile typecheck
-      - run: pnpm --filter @pamch/api test
-      - run: node --test scripts/test-call-fallback.cjs
-      - run: pnpm --filter @pamch/api build
-      - run: pnpm --filter @pamch/web build
+
+      - name: Build shared workspace packages (topological order)
+        run: pnpm --filter "./packages/*" build
+
+      - name: Typecheck API
+        run: pnpm --filter @pamch/api typecheck
+
+      - name: Typecheck Web
+        run: pnpm --filter @pamch/web typecheck
+
+      - name: Typecheck Mobile
+        run: pnpm --filter @pamch/mobile typecheck
+
+      - name: Run API unit & regression tests
+        run: pnpm --filter @pamch/api test
+
+      - name: Run WebRTC fallback tests
+        run: node --test scripts/test-call-fallback.cjs
+
+      - name: Build API
+        run: pnpm --filter @pamch/api build
+
+      - name: Build Web
+        run: pnpm --filter @pamch/web build
