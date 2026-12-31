@@ -121,8 +121,11 @@ export default function SupportPage() {
 
           <form onSubmit={handleSubmit} className="space-y-3 text-sm">
             <div>
-              <label className="block text-xs font-semibold text-ink-700">Issue Category</label>
+              <label htmlFor="support-category" className="block text-xs font-semibold text-ink-700">
+                Issue Category
+              </label>
               <select
+                id="support-category"
                 value={committee}
                 onChange={(e) => setCommittee(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-cream-300 bg-white px-3 py-2 text-sm"
@@ -134,8 +137,11 @@ export default function SupportPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-ink-700">Subject *</label>
+              <label htmlFor="support-subject" className="block text-xs font-semibold text-ink-700">
+                Subject *
+              </label>
               <input
+                id="support-subject"
                 required
                 minLength={5}
                 placeholder="e.g. Help with Order #PAMCH-ORD-... or video call"
@@ -145,8 +151,11 @@ export default function SupportPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-ink-700">Description *</label>
+              <label htmlFor="support-description" className="block text-xs font-semibold text-ink-700">
+                Description *
+              </label>
               <textarea
+                id="support-description"
                 required
                 minLength={15}
                 rows={4}
@@ -183,15 +192,16 @@ export default function SupportPage() {
             <h2 className="font-serif text-xl font-semibold text-forest-900">
               {t.support.trackTicket}
             </h2>
-            <form onSubmit={handleTrack} className="flex gap-2">
+            <form onSubmit={handleTrack} className="flex flex-wrap gap-2">
               <input
                 required
+                aria-label="Ticket reference number"
                 placeholder="e.g. GRV-2026-AB12CD"
                 value={trackNo}
                 onChange={(e) => setTrackNo(e.target.value)}
-                className="flex-1 rounded-lg border border-cream-300 px-3 py-2 text-sm"
+                className="min-w-0 flex-1 rounded-lg border border-cream-300 px-3 py-2 text-sm"
               />
-              <button type="submit" className="btn-secondary gap-1.5">
+              <button type="submit" className="btn-secondary shrink-0 gap-1.5">
                 <Search className="h-4 w-4" aria-hidden="true" />
                 Track
               </button>

@@ -1,10 +1,18 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { AuthenticatedUser } from '@pamch/shared-types';
 import { AuthGuard } from '../src/common/guards';
 import { CryptoService } from '../src/common/crypto.service';
+import {
+  getControlledModeFlags,
+  isControlledTestingMode,
+  isExternalNotificationsAllowed,
+  isPaymentSimulationAllowed,
+  isRealFulfilmentAllowed,
+  isShippingSimulationAllowed,
+} from '../src/common/controlled-mode';
 import { OrdersService } from '../src/modules/orders/orders.service';
 
 describe('Controlled Testing Mode & Public Auth Linking Regressions', () => {
@@ -128,5 +136,36 @@ describe('Controlled Testing Mode & Public Auth Linking Regressions', () => {
     expect(out.simulated).toBe(true);
     expect(out.trackingNumber).toMatch(/^MOCK-/);
     expect(out.labelNote).toContain('SIMULATED');
+
+    process.env.CONTROLLED_TESTING_MODE = 'false';
+    process.env.ALLOW_SIMULATED_SHIPPING = 'false';
+    await expect(svc.createShipment('ord-1', 'Demo Courier', staff)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('separates explicit controlled-mode server flags cleanly from Firebase auth test flag', () => {
+    process.env.NODE_ENV = 'production';
+    process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY = 'true';
+    process.env.CONTROLLED_TESTING_MODE = 'false';
+    delete process.env.ALLOW_SIMULATED_PAYMENTS;
+    delete process.env.ALLOW_SIMULATED_SHIPPING;
+    delete process.env.ALLOW_EXTERNAL_NOTIFICATIONS;
+    delete process.env.ALLOW_REAL_FULFILMENT;
+
+    expect(isControlledTestingMode()).toBe(false);
+    expect(isPaymentSimulationAllowed()).toBe(false);
+    expect(isShippingSimulationAllowed()).toBe(false);
+    expect(isExternalNotificationsAllowed()).toBe(false);
+    expect(isRealFulfilmentAllowed()).toBe(false);
+
+    process.env.ALLOW_SIMULATED_PAYMENTS = 'true';
+    expect(getControlledModeFlags()).toMatchObject({
+      controlledTestingMode: false,
+      simulatedPayments: true,
+      simulatedShipping: false,
+      externalNotifications: false,
+      realFulfilment: false,
+    });
   });
 });

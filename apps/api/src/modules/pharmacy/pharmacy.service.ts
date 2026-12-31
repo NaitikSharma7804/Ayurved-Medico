@@ -10,6 +10,7 @@ import type { AuthenticatedUser } from '@pamch/shared-types';
 import { PrismaService } from '../../common/prisma.service';
 import { AuditService } from '../../common/audit.service';
 import { ResponseCacheService } from '../../common/cache.service';
+import { getControlledModeFlags } from '../../common/controlled-mode';
 
 const PHARMACY_CACHE_PREFIX = 'pharmacy:';
 
@@ -55,9 +56,9 @@ export class PharmacyService {
         select: { value: true },
       }),
     ]);
+    const flags = getControlledModeFlags();
     const controlledTestingMode =
-      process.env.NODE_ENV !== 'production' ||
-      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ||
+      flags.controlledTestingMode ||
       !process.env.RAZORPAY_KEY_ID ||
       process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
 
@@ -65,6 +66,7 @@ export class PharmacyService {
       pharmacyStoreLive: live,
       codEnabled: cod?.value === 'true',
       controlledTestingMode,
+      controls: flags,
       notice: !live
         ? 'Online pharmacy ordering is OFF until pharmacy & manufacturing licences are entered and verified.'
         : controlledTestingMode

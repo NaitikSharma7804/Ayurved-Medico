@@ -14,12 +14,18 @@
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
+    "test:e2e": "playwright test",
+    "test:e2e:smoke": "playwright test --project=chromium-desktop",
+    "test:e2e:headed": "playwright test --headed",
+    "test:e2e:report": "playwright show-report",
     "db:generate": "pnpm --filter @pamch/api prisma:generate",
     "db:migrate": "pnpm --filter @pamch/api prisma:migrate",
     "db:seed": "pnpm --filter @pamch/api prisma:seed",
     "format": "prettier --write \"**/*.{ts,tsx,js,json,md,yaml}\""
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@playwright/test": "^1.66.1",
     "prettier": "3.4.2",
     "turbo": "2.4.2",
     "typescript": "5.7.3"

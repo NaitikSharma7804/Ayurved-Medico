@@ -10,6 +10,11 @@ import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
 import { PharmacyService } from '../pharmacy/pharmacy.service';
 import { isOrderTransitionAllowed, MockShippingProvider } from '../../common/providers';
+import {
+  isControlledTestingMode,
+  isPaymentSimulationAllowed,
+  isShippingSimulationAllowed,
+} from '../../common/controlled-mode';
 
 @Injectable()
 export class OrdersService {
@@ -528,6 +533,11 @@ export class OrdersService {
   async createShipment(orderId: string, courierName: string, actor: AuthenticatedUser) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order) throw new NotFoundException('Order not found');
+    if (!isShippingSimulationAllowed()) {
+      throw new ForbiddenException(
+        'Live shipping provider is not configured and simulated shipping is disabled.',
+      );
+    }
     const mockResult = await new MockShippingProvider().createShipment({
       orderNumber: order.orderNumber,
       pincode: order.pincode,
@@ -569,9 +579,7 @@ export class OrdersService {
     payload: { orderId: string; paymentId: string; amountPaise: number; event: string },
   ) {
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET || 'rzp_webhook_secret_placeholder';
-    const isProdNonTesting =
-      process.env.NODE_ENV === 'production' && process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY !== 'true';
-    if (isProdNonTesting && secret === 'rzp_webhook_secret_placeholder') {
+    if (!isControlledTestingMode() && secret === 'rzp_webhook_secret_placeholder') {
       throw new BadRequestException('Razorpay webhook secret is not configured.');
     }
     if (!signature || !this.crypto.verifyHmacSha256(rawBody, signature, secret)) {
@@ -628,10 +636,11 @@ export class OrdersService {
     let providerOrderId: string;
     let mode: 'razorpay_checkout' | 'sandbox_simulator' = 'razorpay_checkout';
 
-    const controlledTesting = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     if (isPlaceholder) {
-      if (process.env.NODE_ENV === 'production' && !controlledTesting) {
-        throw new BadRequestException('Razorpay keys are not configured for production.');
+      if (!isPaymentSimulationAllowed()) {
+        throw new BadRequestException(
+          'Payment provider is not configured and simulated payments are disabled.',
+        );
       }
       mode = 'sandbox_simulator';
       providerOrderId = `order_test_${this.crypto.randomToken(10)}`;
@@ -724,10 +733,9 @@ export class OrdersService {
     const isPlaceholder =
       !keyId || keyId === 'rzp_test_placeholder' || keySecret === 'rzp_test_secret_placeholder';
 
-    const controlledTesting = process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true';
     if (isPlaceholder) {
-      if (process.env.NODE_ENV === 'production' && !controlledTesting) {
-        throw new BadRequestException('Sandbox simulator disabled in production');
+      if (!isPaymentSimulationAllowed()) {
+        throw new BadRequestException('Simulated payment verification is disabled.');
       }
     } else {
       const expectedBody = `${input.razorpayOrderId}|${input.razorpayPaymentId}`;

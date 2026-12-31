@@ -66,3 +66,9 @@ jobs:
 
       - name: Build Web
         run: pnpm --filter @pamch/web build
+
+      - name: Install Playwright Chromium for E2E & Accessibility Smoke
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E, i18n, 11-viewport, axe-core & synthetic WebRTC tests
+        run: pnpm test:e2e:smoke

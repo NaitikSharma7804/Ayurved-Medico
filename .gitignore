@@ -22,6 +22,8 @@ ios/
 .vercel/
 web_p.err
 web_p.out
+playwright-report/
+test-results/
 
 google-services.json
 GoogleService-Info.plist
