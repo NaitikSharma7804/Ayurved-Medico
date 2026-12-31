@@ -80,7 +80,7 @@ export class OrdersController {
     return this.orders.cancelOrder(id, body?.reason || 'Cancelled by user', user);
   }
 
-  @Roles('STORE_MANAGER', 'SUPER_ADMIN')
+  @Roles('PHARMACIST', 'STORE_MANAGER', 'SUPER_ADMIN')
   @Post(':id/ship')
   ship(
     @Param('id') id: string,

@@ -16,7 +16,22 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pamch
+          POSTGRES_PASSWORD: pamch_ci_password
+          POSTGRES_DB: pamch_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U pamch -d pamch_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,7 +56,7 @@ jobs:
       - name: Validate Prisma schema
         run: pnpm --filter @pamch/api exec prisma validate
         env:
-          DATABASE_URL: postgresql://ci:ci@localhost:5432/pamch_ci
+          DATABASE_URL: postgresql://pamch:pamch_ci_password@localhost:5432/pamch_ci?schema=public
 
       - name: Build shared workspace packages (topological order)
         run: pnpm --filter "./packages/*" build
@@ -66,6 +81,19 @@ jobs:
 
       - name: Build Web
         run: pnpm --filter @pamch/web build
+
+      - name: Migrate & seed isolated CI PostgreSQL database
+        run: |
+          pnpm --filter @pamch/api exec prisma migrate deploy
+          pnpm --filter @pamch/api prisma:seed
+        env:
+          DATABASE_URL: postgresql://pamch:pamch_ci_password@localhost:5432/pamch_ci?schema=public
+          SEED_STORE_LIVE: 'true'
+
+      - name: Run full-stack authenticated E2E integration suite (36 checks)
+        run: node scripts/e2e-full-stack.cjs
+        env:
+          E2E_DATABASE_URL: postgresql://pamch:pamch_ci_password@localhost:5432/pamch_ci?schema=public
 
       - name: Install Playwright Chromium for E2E & Accessibility Smoke
         run: pnpm exec playwright install --with-deps chromium
