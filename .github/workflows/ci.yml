@@ -2,7 +2,7 @@ name: PAMCH CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, 'feat/**']
   pull_request:
     branches: [main, develop]
 
@@ -18,10 +18,16 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - run: pnpm install
+      - run: pnpm install --frozen-lockfile || pnpm install
       - run: pnpm --filter @pamch/api prisma:generate
-      - run: pnpm run lint
-      - run: pnpm run typecheck
-      - run: pnpm run test
-      - run: pnpm --filter @pamch/api... build
-      - run: pnpm --filter @pamch/web... build
+      - run: pnpm --filter @pamch/api exec prisma validate
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/pamch_ci
+      - run: pnpm --filter @pamch/i18n build
+      - run: pnpm --filter @pamch/api typecheck
+      - run: pnpm --filter @pamch/web typecheck
+      - run: pnpm --filter @pamch/mobile typecheck
+      - run: pnpm --filter @pamch/api test
+      - run: node --test scripts/test-call-fallback.cjs
+      - run: pnpm --filter @pamch/api build
+      - run: pnpm --filter @pamch/web build

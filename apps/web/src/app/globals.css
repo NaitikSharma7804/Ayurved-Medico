@@ -7,12 +7,25 @@
     --font-inter: "Segoe UI", system-ui, -apple-system, sans-serif;
     --font-lora: Georgia, "Times New Roman", serif;
     --font-devanagari: "Nirmala UI", "Noto Sans Devanagari", "Mangal", sans-serif;
+    --font-gurmukhi: "Raavi", "Noto Sans Gurmukhi", "Nirmala UI", sans-serif;
   }
 
   html {
     background-color: #faf6ee;
     color: #1e2521;
     scroll-behavior: smooth;
+    font-family: var(--font-inter), var(--font-devanagari), var(--font-gurmukhi), sans-serif;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   body {

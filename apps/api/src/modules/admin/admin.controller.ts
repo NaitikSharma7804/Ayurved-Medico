@@ -14,8 +14,12 @@ export class AdminController {
 
   @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')
   @Get('admin/analytics')
-  analytics(@Query('days') days?: string) {
-    return this.admin.getAnalytics(days ? Number(days) : 30);
+  analytics(
+    @Query('days') days?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+  ) {
+    return this.admin.getAnalytics(days ? Number(days) : 30, from, to);
   }
 
   @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')

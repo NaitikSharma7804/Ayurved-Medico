@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { LogOut, Menu, PhoneCall, Search, User, X } from 'lucide-react';
 import { useLanguage } from './LanguageProvider';
 import { useAuth } from './AuthProvider';
+import { NotificationsBell } from './NotificationsBell';
 import type { Locale } from '@pamch/shared-types';
 
 interface NavLink {
@@ -36,7 +37,8 @@ export function SiteHeader() {
     : isAdmin
       ? [
           { href: '/admin', label: locale === 'hi' ? 'एडमिन कंसोल' : locale === 'pa' ? 'ਐਡਮਿਨ ਕੰਸੋਲ' : 'Admin Console' },
-          { href: '/pharmacist', label: locale === 'hi' ? 'फार्मासिस्ट डेस्क' : locale === 'pa' ? 'ਫਾਰਮਾਸਿਸਟ ਡੈਸਕ' : 'Pharmacist Desk' },
+          { href: '/chairman', label: t.nav.chairman },
+          { href: '/pharmacist', label: t.nav.pharmacist },
         ]
       : isPharmacist
         ? [
@@ -126,6 +128,7 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-2 lg:flex">
+          <NotificationsBell />
           {!isDoctor && !isAdmin && (
             <Link
               href="/search"

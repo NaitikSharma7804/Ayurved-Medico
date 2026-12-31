@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   SafeAreaView,
@@ -11,16 +11,43 @@ import {
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { colors } from '@pamch/design-tokens';
-import { EMERGENCY_NUMBERS, INSTITUTION_FACTS } from '@pamch/shared-types';
+import { formatDateIST, formatPaiseToINR, getDictionary } from '@pamch/i18n';
+import { EMERGENCY_NUMBERS, type Locale } from '@pamch/shared-types';
 import { clearTokens, mobileApi, saveTokens } from './src/api';
 
 import type { FirebaseAuthTypes } from '@react-native-firebase/auth';
 
 const firebaseEnabled = process.env.EXPO_PUBLIC_SMS_PROVIDER === 'firebase';
 
-type Tab = 'home' | 'consult' | 'rx' | 'orders' | 'settings';
+type Tab = 'home' | 'consult' | 'rx' | 'orders' | 'alerts' | 'settings';
+
+interface RxRow {
+  id: string;
+  rxNumber: string;
+  issuedAt: string;
+  items: Array<{ id: string; medicineName: string; dosage: string }>;
+}
+
+interface OrderRow {
+  id: string;
+  orderNumber: string;
+  status: string;
+  totalPaise: number;
+  createdAt: string;
+}
+
+interface NotifRow {
+  id: string;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+}
 
 export default function App() {
+  const [locale, setLocale] = useState<Locale>('en');
+  const t = getDictionary(locale);
+
   const [tab, setTab] = useState<Tab>('home');
   const [phone, setPhone] = useState('+91');
   const [otp, setOtp] = useState('');
@@ -30,9 +57,42 @@ export default function App() {
   const [signedIn, setSignedIn] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
 
+  const [rxList, setRxList] = useState<RxRow[]>([]);
+  const [orders, setOrders] = useState<OrderRow[]>([]);
+  const [notifs, setNotifs] = useState<NotifRow[]>([]);
+  const [loadingTab, setLoadingTab] = useState(false);
+
   const confirmation = React.useRef<FirebaseAuthTypes.ConfirmationResult | null>(null);
   const proof = React.useRef('');
   const lastSent = React.useRef(0);
+
+  const loadSignedInData = useCallback(async (target: Tab) => {
+    if (!signedIn) return;
+    setLoadingTab(true);
+    try {
+      if (target === 'rx') {
+        const rows = await mobileApi.get<RxRow[]>('/prescriptions');
+        setRxList(Array.isArray(rows) ? rows : []);
+      } else if (target === 'orders') {
+        const rows = await mobileApi.get<OrderRow[]>('/orders');
+        setOrders(Array.isArray(rows) ? rows : []);
+      } else if (target === 'alerts') {
+        const rows = await mobileApi.get<NotifRow[]>('/notifications');
+        setNotifs(Array.isArray(rows) ? rows : []);
+      }
+    } catch {
+      // Show empty/sign-in guidance cleanly
+    } finally {
+      setLoadingTab(false);
+    }
+  }, [signedIn]);
+
+  useEffect(() => {
+    if (signedIn && (tab === 'rx' || tab === 'orders' || tab === 'alerts')) {
+      loadSignedInData(tab);
+    }
+  }, [signedIn, tab, loadSignedInData]);
+
   async function requestOtp() {
     try {
       if (firebaseEnabled) {
@@ -100,12 +160,21 @@ export default function App() {
     }
   }
 
+  async function handleLogout() {
+    await clearTokens();
+    setSignedIn(false);
+    setRxList([]);
+    setOrders([]);
+    setNotifs([]);
+    setStatusMsg('Signed out safely.');
+  }
+
   function confirmAccountDeletion() {
     Alert.alert(
       'Delete Account',
       'This will deactivate your account and remove personal identifiers (DPDP Act erasure). Legally mandated clinical/invoice logs are retained as required by law.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: t.common.cancel, style: 'cancel' },
         {
           text: 'Delete Account',
           style: 'destructive',
@@ -129,13 +198,26 @@ export default function App() {
       <StatusBar style="light" />
       <View style={styles.emergencyBar}>
         <Text style={styles.emergencyText}>
-          Emergency? Call {EMERGENCY_NUMBERS.ambulance} or {EMERGENCY_NUMBERS.nationalEmergency}
+          Emergency? {EMERGENCY_NUMBERS.ambulance} / {EMERGENCY_NUMBERS.nationalEmergency}
         </Text>
+        <View style={styles.langRow}>
+          {(['en', 'hi', 'pa'] as Locale[]).map((code) => (
+            <TouchableOpacity
+              key={code}
+              onPress={() => setLocale(code)}
+              style={[styles.langBtn, locale === code && styles.langBtnActive]}
+            >
+              <Text style={styles.langBtnText}>
+                {code === 'en' ? 'EN' : code === 'hi' ? 'हि' : 'ਪੰ'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
       </View>
 
       <View style={styles.header}>
-        <Text style={styles.brand}>{INSTITUTION_FACTS.shortName}</Text>
-        <Text style={styles.subtitle}>{INSTITUTION_FACTS.name}</Text>
+        <Text style={styles.brand}>{t.pharmacyName}</Text>
+        <Text style={styles.subtitle}>{t.brandName}</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.body}>
@@ -143,7 +225,12 @@ export default function App() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Patient Mobile OTP Sign In</Text>
             {signedIn ? (
-              <Text style={styles.text}>Authenticated via SecureStore bearer session.</Text>
+              <>
+                <Text style={styles.text}>Authenticated via SecureStore bearer session.</Text>
+                <TouchableOpacity style={[styles.btn, { marginTop: 12 }]} onPress={handleLogout}>
+                  <Text style={styles.btnText}>{t.nav.logout}</Text>
+                </TouchableOpacity>
+              </>
             ) : !otpSent ? (
               <>
                 <TextInput
@@ -154,9 +241,8 @@ export default function App() {
                   keyboardType="phone-pad"
                 />
                 {firebaseEnabled && (
-                  <Text>
-                    By requesting a code you agree that Google receives and stores your number for
-                    verification and abuse prevention. SMS charges may apply.
+                  <Text style={styles.hint}>
+                    By requesting a code you agree that Google receives your number for verification.
                   </Text>
                 )}
                 <TouchableOpacity style={styles.btn} onPress={requestOtp}>
@@ -178,19 +264,16 @@ export default function App() {
                     <TextInput
                       key={field}
                       style={styles.input}
-                      value={details[field]} keyboardType={field === 'ageYears' ? 'number-pad' : 'default'}
+                      value={details[field]}
+                      keyboardType={field === 'ageYears' ? 'number-pad' : 'default'}
                       placeholder={
                         {
-                          fullName: 'Full name', ageYears: 'Age in years (required)',
-                          state: 'State',
-                          district: 'District',
-                          city: 'City, town or village',
+                          fullName: 'Full name *',
+                          ageYears: 'Age in years (required) *',
+                          state: 'State *',
+                          district: 'District *',
+                          city: 'City, town or village *',
                         }[field]
-                      }
-                      editable={
-                        field === 'district'
-                          ? details.state.trim().length >= 2
-                          : field !== 'city' || details.district.trim().length >= 2
                       }
                       onChangeText={(value) =>
                         setDetails({
@@ -205,17 +288,11 @@ export default function App() {
                       }
                     />
                   ))}
-                <TouchableOpacity
-                  onPress={() => {
-                    setOtpSent(false);
-                    setOtp('');
-                    setRegistering(false);
-                  }}
-                >
-                  <Text>Change number or resend</Text>
+                <TouchableOpacity onPress={() => { setOtpSent(false); setOtp(''); setRegistering(false); }}>
+                  <Text style={styles.link}>Change number or resend</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.btn} onPress={verifyOtp}>
-                  <Text style={styles.btnText}>Verify & Sign In</Text>
+                  <Text style={styles.btnText}>Verify &amp; Sign In</Text>
                 </TouchableOpacity>
               </>
             )}
@@ -225,40 +302,80 @@ export default function App() {
 
         {tab === 'consult' && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Free Consultation (₹0)</Text>
+            <Text style={styles.cardTitle}>{t.nav.freeConsult}</Text>
             <Text style={styles.text}>
-              Follows ASU Telemedicine Practice Guidelines (2020). Calls run over LiveKit WebRTC
-              with recording OFF by default. Zero medicine purchase requirement.
+              Follows ASU Telemedicine Practice Guidelines (2020). Calls are never recorded by default.
+              Zero medicine purchase requirement. For full WebRTC browser video testing, use the web portal.
             </Text>
           </View>
         )}
 
         {tab === 'rx' && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Signed e-Prescriptions</Text>
-            <Text style={styles.text}>
-              View your tamper-evident prescriptions and verify authenticity via QR token against
-              GET /api/v1/prescriptions/verify/:qrToken.
-            </Text>
+            <Text style={styles.cardTitle}>e-Prescriptions ({rxList.length})</Text>
+            {!signedIn ? (
+              <Text style={styles.text}>Sign in on the Home tab to view your prescriptions.</Text>
+            ) : loadingTab ? (
+              <Text style={styles.text}>{t.states.loading}</Text>
+            ) : rxList.length === 0 ? (
+              <Text style={styles.text}>{t.states.emptyConsultations}</Text>
+            ) : (
+              rxList.map((rx) => (
+                <View key={rx.id} style={styles.listRow}>
+                  <Text style={styles.rowTitle}>Rx {rx.rxNumber}</Text>
+                  <Text style={styles.hint}>{formatDateIST(rx.issuedAt)} · {rx.items.length} item(s)</Text>
+                </View>
+              ))
+            )}
           </View>
         )}
 
         {tab === 'orders' && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Pharmacy Orders</Text>
-            <Text style={styles.text}>
-              Online ordering stays OFF until PHARMACY_STORE_LIVE is enabled after licence
-              verification. Schedule E(1) items strictly require prescriptions.
-            </Text>
+            <Text style={styles.cardTitle}>Orders ({orders.length})</Text>
+            {!signedIn ? (
+              <Text style={styles.text}>Sign in on the Home tab to track your medicine orders.</Text>
+            ) : loadingTab ? (
+              <Text style={styles.text}>{t.states.loading}</Text>
+            ) : orders.length === 0 ? (
+              <Text style={styles.text}>{t.states.emptyOrders}</Text>
+            ) : (
+              orders.map((o) => (
+                <View key={o.id} style={styles.listRow}>
+                  <Text style={styles.rowTitle}>{o.orderNumber} · {o.status}</Text>
+                  <Text style={styles.hint}>{formatDateIST(o.createdAt)} · {formatPaiseToINR(o.totalPaise)}</Text>
+                </View>
+              ))
+            )}
+          </View>
+        )}
+
+        {tab === 'alerts' && (
+          <View style={styles.card}>
+            <Text style={styles.cardTitle}>{t.notifications.title}</Text>
+            {!signedIn ? (
+              <Text style={styles.text}>Sign in on the Home tab to view notifications.</Text>
+            ) : loadingTab ? (
+              <Text style={styles.text}>{t.states.loading}</Text>
+            ) : notifs.length === 0 ? (
+              <Text style={styles.text}>{t.states.emptyNotifications}</Text>
+            ) : (
+              notifs.map((n) => (
+                <View key={n.id} style={styles.listRow}>
+                  <Text style={styles.rowTitle}>{n.title}</Text>
+                  <Text style={styles.hint}>{n.body}</Text>
+                </View>
+              ))
+            )}
           </View>
         )}
 
         {tab === 'settings' && (
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>Privacy & Account (DPDP Act)</Text>
+            <Text style={styles.cardTitle}>Privacy &amp; Account (DPDP Act)</Text>
             <Text style={styles.text}>
               Withdraw consent, export your data, or permanently delete your account inside the app
-              (Google Play & Apple App Store compliant).
+              (Google Play &amp; Apple App Store compliant).
             </Text>
             <TouchableOpacity
               style={[styles.btn, { backgroundColor: colors.semantic.danger, marginTop: 12 }]}
@@ -271,7 +388,7 @@ export default function App() {
       </ScrollView>
 
       <View style={styles.tabBar}>
-        {(['home', 'consult', 'rx', 'orders', 'settings'] as Tab[]).map((key) => (
+        {(['home', 'consult', 'rx', 'orders', 'alerts', 'settings'] as Tab[]).map((key) => (
           <TouchableOpacity key={key} onPress={() => setTab(key)} style={styles.tabItem}>
             <Text style={[styles.tabText, tab === key && styles.tabActive]}>
               {key.toUpperCase()}
@@ -285,11 +402,22 @@ export default function App() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.cream[100] },
-  emergencyBar: { backgroundColor: colors.forest[950], padding: 8, alignItems: 'center' },
-  emergencyText: { color: colors.saffron[100], fontSize: 12, fontWeight: '600' },
-  header: { backgroundColor: colors.forest[900], padding: 20 },
-  brand: { color: '#FFFFFF', fontSize: 22, fontWeight: '700' },
-  subtitle: { color: colors.cream[100], fontSize: 13, marginTop: 2 },
+  emergencyBar: {
+    backgroundColor: colors.forest[950],
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  emergencyText: { color: colors.saffron[100], fontSize: 11, fontWeight: '600' },
+  langRow: { flexDirection: 'row', gap: 4 },
+  langBtn: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, backgroundColor: colors.forest[800] },
+  langBtnActive: { backgroundColor: colors.saffron[500] },
+  langBtnText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
+  header: { backgroundColor: colors.forest[900], padding: 18 },
+  brand: { color: '#FFFFFF', fontSize: 19, fontWeight: '700' },
+  subtitle: { color: colors.cream[100], fontSize: 12, marginTop: 2 },
   body: { padding: 16, gap: 12 },
   card: {
     backgroundColor: '#FFFFFF',
@@ -300,6 +428,8 @@ const styles = StyleSheet.create({
   },
   cardTitle: { fontSize: 17, fontWeight: '700', color: colors.forest[900], marginBottom: 8 },
   text: { fontSize: 14, color: colors.ink[700], lineHeight: 20 },
+  hint: { fontSize: 12, color: colors.ink[500], marginTop: 2 },
+  link: { fontSize: 12, color: colors.forest[800], textDecorationLine: 'underline', marginBottom: 10 },
   input: {
     borderWidth: 1,
     borderColor: colors.cream[300],
@@ -308,14 +438,11 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     fontSize: 15,
   },
-  btn: {
-    backgroundColor: colors.forest[900],
-    padding: 13,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
+  btn: { backgroundColor: colors.forest[900], padding: 13, borderRadius: 10, alignItems: 'center' },
   btnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   status: { marginTop: 10, fontSize: 12, color: colors.forest[800] },
+  listRow: { borderTopWidth: 1, borderTopColor: colors.cream[200], paddingVertical: 10 },
+  rowTitle: { fontSize: 13, fontWeight: '700', color: colors.forest[900] },
   tabBar: {
     flexDirection: 'row',
     borderTopWidth: 1,
@@ -324,6 +451,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   tabItem: { flex: 1, alignItems: 'center' },
-  tabText: { fontSize: 11, fontWeight: '600', color: colors.ink[500] },
+  tabText: { fontSize: 10, fontWeight: '600', color: colors.ink[500] },
   tabActive: { color: colors.forest[900], fontWeight: '800' },
 });

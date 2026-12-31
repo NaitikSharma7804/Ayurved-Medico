@@ -25,6 +25,8 @@ import { AdminController } from './modules/admin/admin.controller';
 import { AdminService } from './modules/admin/admin.service';
 import { AssistantController } from './modules/assistant/assistant.controller';
 import { AssistantService } from './modules/assistant/assistant.service';
+import { NotificationsController } from './modules/notifications/notifications.controller';
+import { NotificationsService } from './modules/notifications/notifications.service';
 
 @Module({
   imports: [CommonModule],
@@ -41,6 +43,7 @@ import { AssistantService } from './modules/assistant/assistant.service';
     PortalController,
     AdminController,
     AssistantController,
+    NotificationsController,
   ],
   providers: [
     AuthService,
@@ -54,6 +57,7 @@ import { AssistantService } from './modules/assistant/assistant.service';
     PortalService,
     AdminService,
     AssistantService,
+    NotificationsService,
     // Global deny-by-default security guard stack
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: CsrfGuard },

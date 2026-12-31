@@ -156,6 +156,13 @@ export class OrdersService {
       resourceId: order.id,
       metadata: { orderNumber, totalPaise, needsRx },
     });
+    await this.notifySafe(
+      user.id,
+      `Order ${orderNumber} Received`,
+      needsRx
+        ? 'Your order is awaiting pharmacist prescription review.'
+        : 'Your order has been received. Complete payment to proceed.',
+    );
     return order;
   }
 
@@ -276,6 +283,13 @@ export class OrdersService {
       resourceType: 'Order',
       resourceId: orderId,
     });
+    await this.notifyPatientOfOrder(
+      order.patientId,
+      decision.approved ? `Prescription Approved — ${order.orderNumber}` : `Prescription Rejected — ${order.orderNumber}`,
+      decision.approved
+        ? 'Our pharmacist has approved your prescription. Packing will begin shortly.'
+        : decision.note || 'Your prescription could not be verified. Prepaid refunds are initiated automatically.',
+    );
     return result;
   }
 
@@ -753,5 +767,27 @@ export class OrdersService {
       amountPaise: order.totalPaise,
       status: 'PAID',
     };
+  }
+
+  private async notifySafe(userId: string, title: string, body: string) {
+    try {
+      await this.prisma.notification?.create?.({
+        data: { userId, channel: 'IN_APP', title: title.slice(0, 120), body: body.slice(0, 400) },
+      });
+    } catch {
+      // Secondary notification failure must never abort core transaction.
+    }
+  }
+
+  private async notifyPatientOfOrder(patientId: string, title: string, body: string) {
+    try {
+      const p = await this.prisma.patientProfile?.findUnique?.({
+        where: { id: patientId },
+        select: { userId: true },
+      });
+      if (p?.userId) await this.notifySafe(p.userId, title, body);
+    } catch {
+      // Ignore secondary errors.
+    }
   }
 }

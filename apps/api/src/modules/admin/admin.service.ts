@@ -15,15 +15,24 @@ export class AdminService {
 
   /**
    * Aggregate management analytics using real DB data ONLY (zero identifiable patient medical info).
+   * Supports rolling `days` window OR explicit ISO `from` / `to` date bounds.
    */
-  async getAnalytics(days = 30) {
+  async getAnalytics(days = 30, from?: string, to?: string) {
     const windowDays = Math.min(Math.max(Number.isFinite(days) ? Math.floor(days) : 30, 1), 365);
     const now = new Date();
     const startOfToday = new Date(now);
     startOfToday.setUTCHours(0, 0, 0, 0);
-    const rangeStart = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
+    const parsedFrom = from ? new Date(from) : null;
+    const parsedTo = to ? new Date(to) : null;
+    const rangeStart =
+      parsedFrom && !Number.isNaN(parsedFrom.getTime())
+        ? parsedFrom
+        : new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
+    const rangeEnd =
+      parsedTo && !Number.isNaN(parsedTo.getTime()) ? parsedTo : now;
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
     const thirtyDaysAhead = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+    const createdAtFilter = { gte: rangeStart, lte: rangeEnd };
 
     const [
       patientsTotal,
@@ -44,31 +53,33 @@ export class AdminService {
       doctorsTotal,
       doctorsVerified,
       recentConsults,
+      windowOrders,
+      windowOrderItems,
     ] = await Promise.all([
       this.prisma.patientProfile.count({ where: { deletedAt: null } }),
       this.prisma.patientProfile.count({
         where: { deletedAt: null, createdAt: { gte: startOfToday } },
       }),
-      this.prisma.consultation.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.consultation.count({ where: { createdAt: createdAtFilter } }),
       this.prisma.consultation.count({ where: { status: 'WAITING' } }),
       this.prisma.consultation.count({ where: { status: 'ACTIVE' } }),
       this.prisma.consultation.count({
-        where: { status: 'COMPLETED', createdAt: { gte: rangeStart } },
+        where: { status: 'COMPLETED', createdAt: createdAtFilter },
       }),
-      this.prisma.order.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.order.count({ where: { createdAt: createdAtFilter } }),
       this.prisma.order.count({
         where: { status: { in: ['PENDING_RX_REVIEW', 'RX_APPROVED', 'PAID', 'PACKED'] } },
       }),
-      this.prisma.order.count({ where: { status: 'DELIVERED', createdAt: { gte: rangeStart } } }),
-      this.prisma.order.count({ where: { status: 'CANCELLED', createdAt: { gte: rangeStart } } }),
+      this.prisma.order.count({ where: { status: 'DELIVERED', createdAt: createdAtFilter } }),
+      this.prisma.order.count({ where: { status: 'CANCELLED', createdAt: createdAtFilter } }),
       this.prisma.order.aggregate({
         _sum: { totalPaise: true },
         where: {
-          createdAt: { gte: rangeStart },
+          createdAt: createdAtFilter,
           status: { notIn: ['CANCELLED', 'REFUNDED', 'RX_REJECTED'] },
         },
       }),
-      this.prisma.refund.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.refund.count({ where: { createdAt: createdAtFilter } }),
       this.prisma.product.count({ where: { deletedAt: null } }),
       this.prisma.batch.count({ where: { isRecalled: false, availableQty: { lte: 10 } } }),
       this.prisma.batch.count({
@@ -84,6 +95,23 @@ export class AdminService {
         where: { createdAt: { gte: sevenDaysAgo } },
         select: { createdAt: true },
       }),
+      this.prisma.order.findMany({
+        where: { createdAt: createdAtFilter },
+        select: {
+          status: true,
+          paymentMethod: true,
+          city: true,
+          state: true,
+          totalPaise: true,
+          createdAt: true,
+        },
+        take: 1000,
+      }),
+      this.prisma.orderItem.findMany({
+        where: { order: { createdAt: createdAtFilter, status: { notIn: ['CANCELLED', 'REFUNDED'] } } },
+        select: { productName: true, quantity: true },
+        take: 2000,
+      }),
     ]);
 
     const dayBuckets = new Map<string, number>();
@@ -96,23 +124,67 @@ export class AdminService {
       if (dayBuckets.has(key)) dayBuckets.set(key, (dayBuckets.get(key) || 0) + 1);
     }
 
+    const statusBreakdown: Record<string, number> = {};
+    const paymentBreakdown: Record<string, number> = {};
+    const cityMap = new Map<string, { city: string; state: string; orders: number }>();
+    const dailySalesMap = new Map<string, number>();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      dailySalesMap.set(d.toISOString().slice(0, 10), 0);
+    }
+    for (const o of windowOrders) {
+      statusBreakdown[o.status] = (statusBreakdown[o.status] || 0) + 1;
+      paymentBreakdown[o.paymentMethod] = (paymentBreakdown[o.paymentMethod] || 0) + 1;
+      const ck = `${o.city.trim().toLowerCase()}|${o.state.trim().toLowerCase()}`;
+      const existing = cityMap.get(ck);
+      if (existing) existing.orders += 1;
+      else cityMap.set(ck, { city: o.city.trim() || 'Unknown', state: o.state.trim() || '—', orders: 1 });
+      const dk = o.createdAt.toISOString().slice(0, 10);
+      if (dailySalesMap.has(dk) && !['CANCELLED', 'REFUNDED', 'RX_REJECTED'].includes(o.status)) {
+        dailySalesMap.set(dk, (dailySalesMap.get(dk) || 0) + o.totalPaise);
+      }
+    }
+
+    const medMap = new Map<string, number>();
+    for (const it of windowOrderItems) {
+      medMap.set(it.productName, (medMap.get(it.productName) || 0) + it.quantity);
+    }
+
+    const revenuePaise = revenueAgg._sum.totalPaise ?? 0;
+    const validOrders = Math.max(0, ordersTotal - ordersCancelled);
+    const avgOrderValuePaise = validOrders > 0 ? Math.round(revenuePaise / validOrders) : 0;
+    const completionRatePct =
+      consultationsTotal > 0 ? Math.round((consultationsCompleted / consultationsTotal) * 100) : 0;
+    const simulatedMode =
+      process.env.NODE_ENV !== 'production' ||
+      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ||
+      !process.env.RAZORPAY_KEY_ID ||
+      process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
+
     return {
       windowDays,
+      rangeStart: rangeStart.toISOString(),
+      rangeEnd: rangeEnd.toISOString(),
       generatedAt: now.toISOString(),
+      simulatedMode,
       patients: { total: patientsTotal, today: patientsToday },
       consultations: {
         totalInWindow: consultationsTotal,
         waiting: consultationsWaiting,
         active: consultationsActive,
         completedInWindow: consultationsCompleted,
+        completionRatePct,
       },
       orders: {
         totalInWindow: ordersTotal,
         pending: ordersPending,
         deliveredInWindow: ordersDelivered,
         cancelledInWindow: ordersCancelled,
-        revenuePaise: revenueAgg._sum.totalPaise ?? 0,
+        revenuePaise,
+        avgOrderValuePaise,
         refundsInWindow: refundsCount,
+        statusBreakdown,
+        paymentBreakdown,
       },
       inventory: {
         productsTotal,
@@ -123,9 +195,20 @@ export class AdminService {
         total: doctorsTotal,
         verified: doctorsVerified,
       },
+      topCities: Array.from(cityMap.values())
+        .sort((a, b) => b.orders - a.orders)
+        .slice(0, 8),
+      popularMedicines: Array.from(medMap.entries())
+        .map(([productName, quantity]) => ({ productName, quantity }))
+        .sort((a, b) => b.quantity - a.quantity)
+        .slice(0, 8),
       dailyConsultations: Array.from(dayBuckets.entries()).map(([date, count]) => ({
         date,
         count,
+      })),
+      dailySalesPaise: Array.from(dailySalesMap.entries()).map(([date, revenuePaise]) => ({
+        date,
+        revenuePaise,
       })),
     };
   }

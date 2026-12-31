@@ -14,14 +14,14 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: {
-    default: 'PAMCH — Punjab Ayurved Medical College & Hospital',
-    template: '%s | PAMCH Sri Ganganagar',
+    default: "Punjab Ayurved College's Pharmacy — PAMCH",
+    template: "%s | Punjab Ayurved College's Pharmacy",
   },
   description:
-    'Punjab Ayurved Medical College and Hospital (Est. 2008), Hanumangarh Road, Morjandkhari, Sri Ganganagar, Rajasthan. Free Ayurvedic video consultations and pharmacy home delivery.',
+    "Punjab Ayurved College's Pharmacy — Punjab Ayurved Medical College and Hospital (Est. 2008), Hanumangarh Road, Morjandkhari, Sri Ganganagar, Rajasthan. Online Ayurvedic video consultations and batch-tracked medicine ordering.",
   appleWebApp: {
     capable: true,
-    title: 'PAMCH Pharmacy',
+    title: "Punjab Ayurved College's Pharmacy",
     statusBarStyle: 'default',
   },
 };

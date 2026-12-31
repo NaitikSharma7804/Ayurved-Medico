@@ -48,6 +48,25 @@ export class GrievancesService {
     return found;
   }
 
+  listForUser(userId: string) {
+    return this.prisma.grievance.findMany({
+      where: { userId },
+      select: {
+        id: true,
+        ticketNo: true,
+        committee: true,
+        subject: true,
+        description: true,
+        status: true,
+        resolution: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+  }
+
   listForAdmin() {
     return this.prisma.grievance.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
   }

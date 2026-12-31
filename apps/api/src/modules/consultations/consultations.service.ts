@@ -519,6 +519,24 @@ export class ConsultationsService {
       resourceId: rx.id,
       metadata: { rxNumber },
     });
+    try {
+      const p = await this.prisma.patientProfile?.findUnique?.({
+        where: { id: consult.patientId },
+        select: { userId: true },
+      });
+      if (p?.userId) {
+        await this.prisma.notification?.create?.({
+          data: {
+            userId: p.userId,
+            channel: 'IN_APP',
+            title: `Prescription Ready — ${rxNumber}`,
+            body: 'Your doctor has prepared your e-prescription. View it safely inside My Orders & Rx.',
+          },
+        });
+      }
+    } catch {
+      // Never abort prescription issuance on notification error.
+    }
 
     return {
       id: rx.id,

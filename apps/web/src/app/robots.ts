@@ -6,9 +6,18 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/portal', '/admin', '/api/'],
+        disallow: [
+          '/portal',
+          '/admin',
+          '/pharmacist',
+          '/chairman',
+          '/free-consultation',
+          '/call-test',
+          '/prescriptions',
+          '/api/',
+        ],
       },
     ],
-    sitemap: `${process.env.NEXT_PUBLIC_SITE_URL || 'https://www.pamch.in'}/sitemap.xml`,
+    sitemap: `${process.env.NEXT_PUBLIC_SITE_URL || 'https://pamch-platform.vercel.app'}/sitemap.xml`,
   };
 }

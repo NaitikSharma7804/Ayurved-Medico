@@ -75,6 +75,7 @@ export function SiteFooter() {
             <li><Link href="/legal/privacy" className="hover:text-white">Privacy Policy (DPDP Act)</Link></li>
             <li><Link href="/legal/terms" className="hover:text-white">Terms, Refund &amp; Shipping</Link></li>
             <li><Link href="/legal/medical-disclaimer" className="hover:text-white">Telemedicine Disclaimer</Link></li>
+            <li><Link href="/support" className="hover:text-white">Help &amp; Support Tickets</Link></li>
             <li><Link href="/contact" className="hover:text-white">Contact Support</Link></li>
           </ul>
         </div>

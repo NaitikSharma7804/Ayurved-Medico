@@ -35,6 +35,11 @@ export class GrievancesController {
     return this.grievances.track(ticketNo);
   }
 
+  @Get('mine')
+  listMine(@CurrentUser() user: AuthenticatedUser) {
+    return this.grievances.listForUser(user.id);
+  }
+
   @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')
   @Get()
   listAll() {
