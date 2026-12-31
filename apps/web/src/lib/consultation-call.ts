@@ -13,6 +13,14 @@ type Reply = {
   ended?: boolean;
   replaced?: boolean;
 };
+export type CallStats = {
+  route: string;
+  fps: number | null;
+  framesDecoded: number | null;
+  packetLoss: number | null;
+  rttMs: number | null;
+};
+
 type Options = {
   doctor: boolean;
   local: MediaStream;
@@ -20,6 +28,7 @@ type Options = {
   sync: (update: Update) => Promise<Reply>;
   route?: 'auto' | 'relay' | 'tls';
   onRoute?: (label: string) => void;
+  onStats?: (stats: CallStats) => void;
   onRemote: (stream: MediaStream | null) => void;
   onStatus: (message: string) => void;
   onEnd: (replaced: boolean) => void;
@@ -50,24 +59,45 @@ export function startConsultationCall(options: Options) {
   let requestTls = false;
 
   async function reportRoute(connection: RTCPeerConnection) {
-    if (!options.onRoute || connection.connectionState !== 'connected') return;
+    if ((!options.onRoute && !options.onStats) || connection.connectionState !== 'connected') return;
     try {
       const stats = await connection.getStats();
+      let routeLabel = '';
+      let rttMs: number | null = null;
+      let fps: number | null = null;
+      let framesDecoded: number | null = null;
+      let packetLoss: number | null = null;
+
       stats.forEach((row) => {
-        if (connection !== pc || row.type !== 'transport' || !row.selectedCandidatePairId) return;
-        const pair = stats.get(row.selectedCandidatePairId);
-        const local = stats.get(pair?.localCandidateId);
-        const remote = stats.get(pair?.remoteCandidateId);
-        if (!local || !remote) return;
-        const protocol = local.relayProtocol?.toUpperCase();
-        options.onRoute?.(
-          local.candidateType === 'relay'
-            ? 'Relay' + (protocol ? ' · ' + protocol : '')
-            : remote.candidateType === 'relay'
-              ? 'Remote relay'
-              : 'Direct',
-        );
+        if (connection !== pc) return;
+        if (row.type === 'transport' && row.selectedCandidatePairId) {
+          const pair = stats.get(row.selectedCandidatePairId);
+          if (pair?.currentRoundTripTime !== undefined) {
+            rttMs = Math.round(pair.currentRoundTripTime * 1000);
+          }
+          const local = stats.get(pair?.localCandidateId);
+          const remote = stats.get(pair?.remoteCandidateId);
+          if (local && remote) {
+            const protocol = local.relayProtocol?.toUpperCase();
+            routeLabel =
+              local.candidateType === 'relay'
+                ? 'Relay' + (protocol ? ' · ' + protocol : '')
+                : remote.candidateType === 'relay'
+                  ? 'Remote relay'
+                  : 'Direct';
+          }
+        }
+        if (row.type === 'inbound-rtp' && row.kind === 'video') {
+          if (typeof row.framesPerSecond === 'number') fps = Math.round(row.framesPerSecond);
+          if (typeof row.framesDecoded === 'number') framesDecoded = row.framesDecoded;
+          if (typeof row.packetsLost === 'number') packetLoss = row.packetsLost;
+        }
       });
+
+      if (routeLabel) options.onRoute?.(routeLabel);
+      if (options.onStats && (routeLabel || rttMs !== null || fps !== null)) {
+        options.onStats({ route: routeLabel || 'Connecting', fps, framesDecoded, packetLoss, rttMs });
+      }
     } catch {
       /* Older browsers may not expose the selected pair. */
     }
@@ -234,6 +264,7 @@ export function startConsultationCall(options: Options) {
       seen = result.version;
       if (failures && pc?.connectionState === 'connected') options.onStatus('');
       failures = 0;
+      if (pc?.connectionState === 'connected') void reportRoute(pc);
       if (!result.peer) {
         if (peer) closePeer();
         options.onStatus(

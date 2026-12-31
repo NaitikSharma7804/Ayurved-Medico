@@ -13,6 +13,12 @@ export class AdminController {
   constructor(private readonly admin: AdminService) {}
 
   @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')
+  @Get('admin/analytics')
+  analytics(@Query('days') days?: string) {
+    return this.admin.getAnalytics(days ? Number(days) : 30);
+  }
+
+  @Roles('COLLEGE_ADMIN', 'SUPER_ADMIN')
   @Get('admin/users')
   users() {
     return this.admin.listUsers();

@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { EMERGENCY_NUMBERS } from '@pamch/shared-types';
 import { useAuth } from '@/components/AuthProvider';
-import { startConsultationCall } from '@/lib/consultation-call';
+import { startConsultationCall, type CallStats } from '@/lib/consultation-call';
 import { webApi } from '@/lib/api';
 
 interface VideoTokenPayload {
@@ -66,6 +66,10 @@ function FreeConsultationInner() {
   const [camOn, setCamOn] = useState(false);
   const [micOn, setMicOn] = useState(false);
   const [facing, setFacing] = useState<'user' | 'environment'>('user');
+  const [lowBandwidth, setLowBandwidth] = useState(false);
+  const [callStats, setCallStats] = useState<CallStats | null>(null);
+  const [showStats, setShowStats] = useState(false);
+  const videoContainerRef = useRef<HTMLDivElement | null>(null);
   const [networkState, setNetworkState] = useState<string>('Online');
   const [callRoute,setCallRoute]=useState('');
   const [remoteConnected, setRemoteConnected] = useState(false);
@@ -179,7 +183,7 @@ function FreeConsultationInner() {
       stopCall.current=startConsultationCall({
         doctor:isDoctorViewer, local, iceServers:videoInfo!.iceServers,
         sync:body=>webApi.post(`/consultations/${encodeURIComponent(consultationId!)}/rtc-signal`,body),
-        onStatus:setCallStatus, onRoute:setCallRoute,
+        onStatus:setCallStatus, onRoute:setCallRoute, onStats:setCallStats,
         onRemote:stream=>{
           const video=remoteVideoRef.current;
           if(!video || video.srcObject===stream)return;
@@ -369,7 +373,7 @@ function FreeConsultationInner() {
         </div>
       ) : stage === 'video' ? (
         <section className="space-y-5">
-          <div className="overflow-hidden rounded-3xl border border-forest-800 bg-forest-950 p-5 text-white shadow-xl">
+      <div className="overflow-hidden rounded-3xl border border-forest-800 bg-forest-950 p-5 text-white shadow-xl" ref={videoContainerRef}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-3">
                 <div className="flex items-center gap-2">
@@ -476,6 +480,47 @@ function FreeConsultationInner() {
               <button
                 type="button"
                 onClick={async () => {
+                  const next = !lowBandwidth;
+                  setLowBandwidth(next);
+                  const vt = streamRef.current?.getVideoTracks()[0];
+                  if (vt?.applyConstraints) {
+                    await vt
+                      .applyConstraints(
+                        next
+                          ? { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 12 } }
+                          : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+                      )
+                      .catch(() => undefined);
+                  }
+                }}
+                className={`rounded-full px-4 py-2.5 text-xs font-semibold transition ${
+                  lowBandwidth ? 'bg-saffron-500 text-white' : 'bg-white/15 hover:bg-white/25'
+                }`}
+              >
+                {lowBandwidth ? 'Low Data: ON' : 'Low Data'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = videoContainerRef.current;
+                  if (!el) return;
+                  if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+                  else void el.requestFullscreen?.().catch(() => undefined);
+                }}
+                className="rounded-full bg-white/15 px-4 py-2.5 text-xs font-semibold hover:bg-white/25"
+              >
+                Fullscreen
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowStats((v) => !v)}
+                className="rounded-full bg-white/15 px-4 py-2.5 text-xs font-semibold hover:bg-white/25"
+              >
+                {showStats ? 'Hide Stats' : 'Call Stats'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
                   const activeId = consultationId;
                   stopMedia();
                   if (activeId) {
@@ -502,6 +547,32 @@ function FreeConsultationInner() {
             <p className="mt-4 text-center text-[11px] text-cream-100/55">
               Secure encrypted video room · ID: {consultationId}
             </p>
+            {showStats && (
+              <div className="mt-3 grid grid-cols-2 gap-2 rounded-2xl bg-black/30 p-3 text-center text-[11px] sm:grid-cols-5">
+                <div><span className="block text-cream-100/60">Route</span><strong>{callStats?.route || callRoute || '—'}</strong></div>
+                <div><span className="block text-cream-100/60">FPS</span><strong>{callStats?.fps ?? '—'}</strong></div>
+                <div><span className="block text-cream-100/60">Decoded</span><strong>{callStats?.framesDecoded ?? '—'}</strong></div>
+                <div><span className="block text-cream-100/60">RTT</span><strong>{callStats?.rttMs !== null && callStats?.rttMs !== undefined ? `${callStats.rttMs}ms` : '—'}</strong></div>
+                <div><span className="block text-cream-100/60">Lost</span><strong>{callStats?.packetLoss ?? '—'}</strong></div>
+              </div>
+            )}
+            {!isDoctorViewer && !remoteConnected && consultationId && (
+              <div className="mt-3 text-center">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const id = consultationId;
+                    stopMedia();
+                    await webApi.post(`/consultations/${encodeURIComponent(id)}/cancel`).catch(() => undefined);
+                    setStage('intake');
+                    setConsultationId(null);
+                  }}
+                  className="text-xs text-cream-100/75 underline hover:text-white"
+                >
+                  Cancel waiting consultation
+                </button>
+              </div>
+            )}
           </div>
 
           {isDoctorViewer && consultationId && <DoctorIntake key={consultationId} id={consultationId} />}
