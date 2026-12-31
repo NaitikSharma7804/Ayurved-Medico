@@ -90,8 +90,24 @@ export function startConsultationCall(options: Options) {
   function stop() {
     stopped = true;
     clearTimeout(timer);
+    if (typeof window !== 'undefined') window.removeEventListener('online', handleOnline);
     closePeer();
   }
+  async function replaceVideoTrack(track: MediaStreamTrack) {
+    if (!pc) return;
+    const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+    if (sender) await sender.replaceTrack(track);
+  }
+  function handleOnline() {
+    if (stopped) return;
+    clearTimeout(timer);
+    failures = 0;
+    if (pc && pc.connectionState !== 'connected') {
+      options.onStatus('Network restored. Reconnecting…');
+    }
+    void poll();
+  }
+  if (typeof window !== 'undefined') window.addEventListener('online', handleOnline);
   function restart() {
     closePeer();
     session = undefined;
@@ -255,5 +271,5 @@ export function startConsultationCall(options: Options) {
       );
   }
   void poll();
-  return stop;
+  return Object.assign(stop, { stop, replaceVideoTrack });
 }

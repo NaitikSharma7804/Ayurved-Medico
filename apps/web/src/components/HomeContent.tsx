@@ -190,9 +190,9 @@ export default function HomeContent() {
             )}
           </div>
           <Image
-            src="/consultation.png"
-            width={1448}
-            height={1086}
+            src="/consultation.webp"
+            width={1200}
+            height={900}
             priority
             sizes="(min-width:1280px) 580px, (min-width:768px) 47vw, 95vw"
             alt=""

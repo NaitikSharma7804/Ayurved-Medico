@@ -157,6 +157,8 @@ function PortalInner() {
   const [consultations, setConsultations] = useState<ConsultationRow[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<OrderRow | null>(null);
+  const [queueFilter, setQueueFilter] = useState<'ALL' | 'WAITING' | 'ACTIVE' | 'COMPLETED'>('ALL');
+  const [queueSearch, setQueueSearch] = useState('');
 
   function getOrderStepIndex(status: string): number {
     switch (status) {
@@ -580,17 +582,57 @@ function PortalInner() {
         <div className="card-surface h-40 animate-pulse bg-cream-200/70" />
       ) : isDoctor ? (
         <section className="card-surface space-y-4 p-6">
-          <div className="flex items-center gap-2">
-            <Stethoscope className="h-5 w-5 text-forest-900" aria-hidden="true" />
-            <h2 className="font-serif text-xl font-semibold text-forest-900">
-              Patient Consultation Queue ({consultations.length})
-            </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Stethoscope className="h-5 w-5 text-forest-900" aria-hidden="true" />
+              <h2 className="font-serif text-xl font-semibold text-forest-900">
+                Patient Consultation Queue ({consultations.length})
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                placeholder="Search patient, Rx, status..."
+                value={queueSearch}
+                onChange={(e) => setQueueSearch(e.target.value)}
+                className="rounded-lg border border-cream-300 bg-white px-3 py-1.5 text-xs focus:outline-none"
+              />
+              {(['ALL', 'WAITING', 'ACTIVE', 'COMPLETED'] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  onClick={() => setQueueFilter(status)}
+                  className={`rounded-full px-3 py-1 text-[11px] font-semibold transition ${
+                    queueFilter === status
+                      ? 'bg-forest-900 text-white'
+                      : 'border border-cream-300 bg-cream-50 text-ink-700 hover:bg-cream-200'
+                  }`}
+                >
+                  {status === 'ALL' ? 'All' : status[0] + status.slice(1).toLowerCase()}
+                </button>
+              ))}
+            </div>
           </div>
-          {consultations.length === 0 ? (
-            <p className="text-sm text-ink-500">No consultations in queue right now.</p>
-          ) : (
+          {(() => {
+            const q = queueSearch.trim().toLowerCase();
+            const visibleQueue = consultations.filter((c) => {
+              const statusOk = queueFilter === 'ALL' || c.status === queueFilter;
+              const qOk =
+                !q ||
+                (c.patient?.user?.fullName || '').toLowerCase().includes(q) ||
+                c.status.toLowerCase().includes(q) ||
+                (c.prescription?.rxNumber || '').toLowerCase().includes(q);
+              return statusOk && qOk;
+            });
+            return visibleQueue.length === 0 ? (
+              <p className="text-sm text-ink-500">
+                {consultations.length === 0
+                  ? 'No consultations in queue right now.'
+                  : 'No consultations match this filter.'}
+              </p>
+            ) : (
             <div className="grid gap-4 md:grid-cols-2">
-              {consultations.map((c) => {
+              {visibleQueue.map((c) => {
                 const isEnded = ['COMPLETED', 'CANCELLED', 'DECLINED_REFER_OPD'].includes(c.status);
                 return (
                   <div
@@ -643,7 +685,8 @@ function PortalInner() {
                 );
               })}
             </div>
-          )}
+            );
+          })()}
         </section>
       ) : (
         <div className="grid gap-6 lg:grid-cols-2">

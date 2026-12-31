@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Auth, ConfirmationResult } from 'firebase/auth';
 import { webApi } from '@/lib/api';
 
@@ -24,17 +24,29 @@ export function usePhoneOtp() {
   const pending = useRef<ConfirmationResult | null>(null);
   const proof = useRef('');
   const [busy, setBusy] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
   const lastSend = useRef(0);
 
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setTimeout(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(t);
+  }, [cooldown]);
+
   async function request(phone: string): Promise<{ message: string; devOtp?: string }> {
-    if (!enabled) return webApi.post('/auth/otp/request', { phone });
+    if (!enabled) {
+      const res = await webApi.post<{ message: string; devOtp?: string }>('/auth/otp/request', { phone });
+      lastSend.current = Date.now();
+      setCooldown(60);
+      return res;
+    }
     if (!config.apiKey || !config.projectId || !config.appId || !config.authDomain)
       throw new Error('Phone sign-in is not configured yet.');
     const number = phone.replace(/[\s-]/g, '').replace(/^(?:\+?91|0)?(\d{10})$/, '+91$1');
     if (number !== testPatient && (testPhones ? !/^\+165055501\d{2}$/.test(number) : !/^\+91[6-9]\d{9}$/.test(number))) throw new Error(testPhones ? 'Use a configured fictional number.' : 'Enter a 10-digit Indian mobile number.');
     if (testOnly && number !== testPatient) throw new Error(testMessage);
     if (busy || Date.now() - lastSend.current < 60000)
-      throw new Error('Please wait one minute before requesting another code.');
+      throw new Error(`Please wait ${Math.max(1, cooldown || 60)} seconds before requesting another code.`);
     setBusy(true);
     pending.current = null;
     proof.current = '';
@@ -52,6 +64,7 @@ export function usePhoneOtp() {
       try {
         pending.current = await sdk.signInWithPhoneNumber(auth, number, verifier);
         lastSend.current = Date.now();
+        setCooldown(60);
       } finally {
         verifier.clear();
       }
@@ -114,5 +127,5 @@ export function usePhoneOtp() {
       {busy && <p role="status">Sending code...</p>}
     </div>
   );
-  return { request, verify, notice, testOnly };
+  return { request, verify, notice, testOnly, cooldown };
 }

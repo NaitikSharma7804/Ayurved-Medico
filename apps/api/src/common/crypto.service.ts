@@ -7,6 +7,7 @@ const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 @Injectable()
 export class CryptoService {
   private readonly encryptionKey: Buffer;
+  private readonly legacyEncryptionKey?: Buffer;
   private readonly rxSecret: string;
 
   static forSignaling() {
@@ -14,13 +15,35 @@ export class CryptoService {
   }
 
   constructor(@Optional() @Inject('FIELD_ENCRYPTION_KEY') override?: string) {
-    const keyHex = override || process.env.APP_ENCRYPTION_KEY ||
-      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    const isProd = process.env.NODE_ENV === 'production';
+    const envKey = override || process.env.APP_ENCRYPTION_KEY;
+    if (!envKey && isProd) {
+      console.error(
+        '[SECURITY WARNING] APP_ENCRYPTION_KEY is not set in production. Using legacy key ONLY for backward compatibility until safe re-encryption migration is completed.',
+      );
+    }
+    const keyHex =
+      envKey || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     const raw = Buffer.from(keyHex, 'hex');
     this.encryptionKey =
       raw.length === 32 ? raw : crypto.createHash('sha256').update(keyHex).digest();
-    this.rxSecret =
-      process.env.PRESCRIPTION_SIGNING_SECRET || 'dev-only-rx-signing-secret-change-me';
+
+    const legacyHex = !override ? process.env.APP_ENCRYPTION_KEY_LEGACY : undefined;
+    if (legacyHex) {
+      const legacyRaw = Buffer.from(legacyHex, 'hex');
+      this.legacyEncryptionKey =
+        legacyRaw.length === 32
+          ? legacyRaw
+          : crypto.createHash('sha256').update(legacyHex).digest();
+    }
+
+    const rxEnv = process.env.PRESCRIPTION_SIGNING_SECRET;
+    if (!rxEnv && isProd) {
+      console.error(
+        '[SECURITY WARNING] PRESCRIPTION_SIGNING_SECRET is not set in production. Set a strong random secret after backing up existing prescription hashes.',
+      );
+    }
+    this.rxSecret = rxEnv || 'dev-only-rx-signing-secret-change-me';
   }
 
   // ---- Password Hashing (Argon2id) ----
@@ -77,17 +100,24 @@ export class CryptoService {
       throw new Error('Malformed encrypted payload');
     }
     const [ivB64, tagB64, dataB64] = parts;
-    const decipher = crypto.createDecipheriv(
-      'aes-256-gcm',
-      this.encryptionKey,
-      Buffer.from(ivB64, 'base64'),
-    );
-    decipher.setAuthTag(Buffer.from(tagB64, 'base64'));
-    const decrypted = Buffer.concat([
-      decipher.update(Buffer.from(dataB64, 'base64')),
-      decipher.final(),
-    ]);
-    return decrypted.toString('utf8');
+    const iv = Buffer.from(ivB64, 'base64');
+    const tag = Buffer.from(tagB64, 'base64');
+    const data = Buffer.from(dataB64, 'base64');
+
+    const tryDecrypt = (key: Buffer) => {
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(tag);
+      return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    };
+
+    try {
+      return tryDecrypt(this.encryptionKey);
+    } catch (err) {
+      if (this.legacyEncryptionKey) {
+        return tryDecrypt(this.legacyEncryptionKey);
+      }
+      throw err;
+    }
   }
 
   // ---- Prescription Tamper-Evident HMAC Signature ----
