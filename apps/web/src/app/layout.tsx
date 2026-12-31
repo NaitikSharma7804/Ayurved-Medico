@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { LanguageProvider } from '@/components/LanguageProvider';
 import { AuthProvider } from '@/components/AuthProvider';
@@ -6,13 +6,24 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { SiteFooter } from '@/components/SiteFooter';
 import { AssistantWidget } from '@/components/AssistantWidget';
 
+export const viewport: Viewport = {
+  themeColor: '#174030',
+  width: 'device-width',
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
   title: {
     default: 'PAMCH — Punjab Ayurved Medical College & Hospital',
     template: '%s | PAMCH Sri Ganganagar',
   },
   description:
-    'Punjab Ayurved Medical College and Hospital (Est. 2008), Hanumangarh Road, Morjandkhari, Sri Ganganagar, Rajasthan. BAMS academics, hospital OPD, free Ayurvedic consultation, NCISM disclosures.',
+    'Punjab Ayurved Medical College and Hospital (Est. 2008), Hanumangarh Road, Morjandkhari, Sri Ganganagar, Rajasthan. Free Ayurvedic video consultations and pharmacy home delivery.',
+  appleWebApp: {
+    capable: true,
+    title: 'PAMCH Pharmacy',
+    statusBarStyle: 'default',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -820,6 +820,33 @@ export class ConsultationsService {
     return updated;
   }
 
+  async cancelWaitingConsultation(id: string, user: AuthenticatedUser) {
+    const consult = await this.prisma.consultation.findUnique({
+      where: { id },
+      select: { id: true, status: true, patient: { select: { userId: true } } },
+    });
+    if (!consult) throw new NotFoundException('Consultation not found');
+    if (consult.patient.userId !== user.id) {
+      throw new ForbiddenException('You can only cancel your own consultation');
+    }
+    if (!['WAITING', 'ACTIVE'].includes(consult.status)) {
+      throw new BadRequestException('Only waiting or active consultations can be cancelled');
+    }
+    const updated = await this.prisma.consultation.update({
+      where: { id },
+      data: { status: 'CANCELLED', rtcPeers: { deleteMany: {} } },
+      select: { id: true, status: true },
+    });
+    await this.audit.log({
+      actorUserId: user.id,
+      actorRoles: user.roles,
+      action: 'CONSULTATION_CANCELLED_BY_PATIENT',
+      resourceType: 'Consultation',
+      resourceId: id,
+    });
+    return updated;
+  }
+
   private async requireVerifiedDoctor(userId: string) {
     const doctor = await this.prisma.doctorProfile.findUnique({ where: { userId } });
     if (!doctor) throw new ForbiddenException('Doctor profile not found');

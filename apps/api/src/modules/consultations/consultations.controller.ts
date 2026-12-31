@@ -70,6 +70,12 @@ export class ConsultationsController {
     return this.consultations.endConsultation(id, user);
   }
 
+  @Roles('PATIENT')
+  @Post('consultations/:id/cancel')
+  cancel(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.consultations.cancelWaitingConsultation(id, user);
+  }
+
   @Roles('DOCTOR')
   @Post('consultations/:id/notes')
   addNote(

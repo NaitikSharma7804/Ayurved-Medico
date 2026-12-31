@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
+import { logProductionConfigHealth } from './common/config-validation';
 
 // Load root or app-local .env in non-production when vars are not already injected
 function loadLocalEnv() {
@@ -40,6 +41,7 @@ function loadLocalEnv() {
 loadLocalEnv();
 
 async function bootstrap() {
+  logProductionConfigHealth();
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
   app.setGlobalPrefix(process.env.API_PREFIX || 'api/v1');

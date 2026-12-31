@@ -13,6 +13,123 @@ export class AdminService {
     private readonly cache: ResponseCacheService,
   ) {}
 
+  /**
+   * Aggregate management analytics using real DB data ONLY (zero identifiable patient medical info).
+   */
+  async getAnalytics(days = 30) {
+    const windowDays = Math.min(Math.max(Number.isFinite(days) ? Math.floor(days) : 30, 1), 365);
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setUTCHours(0, 0, 0, 0);
+    const rangeStart = new Date(now.getTime() - windowDays * 24 * 60 * 60 * 1000);
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const thirtyDaysAhead = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+    const [
+      patientsTotal,
+      patientsToday,
+      consultationsTotal,
+      consultationsWaiting,
+      consultationsActive,
+      consultationsCompleted,
+      ordersTotal,
+      ordersPending,
+      ordersDelivered,
+      ordersCancelled,
+      revenueAgg,
+      refundsCount,
+      productsTotal,
+      lowStockCount,
+      expiringSoonCount,
+      doctorsTotal,
+      doctorsVerified,
+      recentConsults,
+    ] = await Promise.all([
+      this.prisma.patientProfile.count({ where: { deletedAt: null } }),
+      this.prisma.patientProfile.count({
+        where: { deletedAt: null, createdAt: { gte: startOfToday } },
+      }),
+      this.prisma.consultation.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.consultation.count({ where: { status: 'WAITING' } }),
+      this.prisma.consultation.count({ where: { status: 'ACTIVE' } }),
+      this.prisma.consultation.count({
+        where: { status: 'COMPLETED', createdAt: { gte: rangeStart } },
+      }),
+      this.prisma.order.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.order.count({
+        where: { status: { in: ['PENDING_RX_REVIEW', 'RX_APPROVED', 'PAID', 'PACKED'] } },
+      }),
+      this.prisma.order.count({ where: { status: 'DELIVERED', createdAt: { gte: rangeStart } } }),
+      this.prisma.order.count({ where: { status: 'CANCELLED', createdAt: { gte: rangeStart } } }),
+      this.prisma.order.aggregate({
+        _sum: { totalPaise: true },
+        where: {
+          createdAt: { gte: rangeStart },
+          status: { notIn: ['CANCELLED', 'REFUNDED', 'RX_REJECTED'] },
+        },
+      }),
+      this.prisma.refund.count({ where: { createdAt: { gte: rangeStart } } }),
+      this.prisma.product.count({ where: { deletedAt: null } }),
+      this.prisma.batch.count({ where: { isRecalled: false, availableQty: { lte: 10 } } }),
+      this.prisma.batch.count({
+        where: {
+          isRecalled: false,
+          availableQty: { gt: 0 },
+          expiryDate: { gt: now, lte: thirtyDaysAhead },
+        },
+      }),
+      this.prisma.doctorProfile.count(),
+      this.prisma.doctorProfile.count({ where: { isVerifiedByAdmin: true } }),
+      this.prisma.consultation.findMany({
+        where: { createdAt: { gte: sevenDaysAgo } },
+        select: { createdAt: true },
+      }),
+    ]);
+
+    const dayBuckets = new Map<string, number>();
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
+      dayBuckets.set(d.toISOString().slice(0, 10), 0);
+    }
+    for (const c of recentConsults) {
+      const key = c.createdAt.toISOString().slice(0, 10);
+      if (dayBuckets.has(key)) dayBuckets.set(key, (dayBuckets.get(key) || 0) + 1);
+    }
+
+    return {
+      windowDays,
+      generatedAt: now.toISOString(),
+      patients: { total: patientsTotal, today: patientsToday },
+      consultations: {
+        totalInWindow: consultationsTotal,
+        waiting: consultationsWaiting,
+        active: consultationsActive,
+        completedInWindow: consultationsCompleted,
+      },
+      orders: {
+        totalInWindow: ordersTotal,
+        pending: ordersPending,
+        deliveredInWindow: ordersDelivered,
+        cancelledInWindow: ordersCancelled,
+        revenuePaise: revenueAgg._sum.totalPaise ?? 0,
+        refundsInWindow: refundsCount,
+      },
+      inventory: {
+        productsTotal,
+        lowStockCount,
+        expiringSoonCount,
+      },
+      doctors: {
+        total: doctorsTotal,
+        verified: doctorsVerified,
+      },
+      dailyConsultations: Array.from(dayBuckets.entries()).map(([date, count]) => ({
+        date,
+        count,
+      })),
+    };
+  }
+
   listUsers() {
     return this.prisma.user.findMany({
       where: { deletedAt: null },

@@ -313,6 +313,7 @@ function PortalInner() {
         <div>
           <h1 style="margin:0;font-family:Georgia,serif;font-size:20px;color:#174030;">${escapeHtml(INSTITUTION_FACTS.name)}</h1>
           <p style="margin:3px 0 0;font-size:12px;color:#647069;">Signed Ayurvedic e-Prescription (Telemedicine)</p>
+          ${process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ? '<p style="margin:8px 0 0;padding:6px 10px;border:2px dashed #b91c1c;background:#fef2f2;color:#991b1b;font-weight:700;font-size:11px;letter-spacing:0.5px;">TEST ONLY — NOT VALID FOR TREATMENT</p>' : ''}
         </div>
       </div>
       <div style="text-align:right;font-size:12px;">
