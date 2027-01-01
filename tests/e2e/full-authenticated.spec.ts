@@ -196,18 +196,57 @@ test.describe('Full-stack authenticated browser E2E (isolated PostgreSQL)', () =
       await doctorPage.goto(`/free-consultation?join=${encodeURIComponent(consultId)}`);
       await expect(doctorPage.locator('video').first()).toBeVisible({ timeout: 15_000 });
 
-      // Wait for real app-level WebRTC call connection between Doctor and Patient contexts
-      await patientPage.waitForFunction(
-        () => {
-          const vids = Array.from(document.querySelectorAll('video'));
-          return vids.some((v) => !v.muted && v.readyState >= 2 && v.videoWidth > 0) ||
-                 vids.filter((v) => v.readyState >= 2 && v.videoWidth > 0).length >= 2;
-        },
-        null,
-        { timeout: 25_000 },
-      ).catch(() => {});
+      // Wait for real app-level bidirectional WebRTC audio & video stats from consultation-call.ts
+      const waitForMediaStats = async (p: Page) => {
+        await p.waitForFunction(
+          () => {
+            const s = (window as Window & { __pamchRtcStats?: Record<string, number | string> }).__pamchRtcStats;
+            return Boolean(
+              s &&
+                s.connectionState === 'connected' &&
+                Number(s.videoFramesDecoded) > 0 &&
+                Number(s.videoBytesReceived) > 0 &&
+                Number(s.audioPacketsReceived) > 0 &&
+                Number(s.audioBytesReceived) > 0,
+            );
+          },
+          null,
+          { timeout: 30_000 },
+        );
+        return p.evaluate(
+          () => (window as Window & { __pamchRtcStats?: Record<string, unknown> }).__pamchRtcStats,
+        );
+      };
 
-      await doctorPage.waitForTimeout(2000);
+      const [docRtcStats, patRtcStats] = await Promise.all([
+        waitForMediaStats(doctorPage),
+        waitForMediaStats(patientPage),
+      ]);
+      console.log('APP_WEBRTC_DOCTOR_STATS=' + JSON.stringify(docRtcStats));
+      console.log('APP_WEBRTC_PATIENT_STATS=' + JSON.stringify(patRtcStats));
+      expect(Number(docRtcStats?.videoFramesDecoded)).toBeGreaterThan(0);
+      expect(Number(docRtcStats?.audioPacketsReceived)).toBeGreaterThan(0);
+      expect(Number(docRtcStats?.outboundAudioPackets)).toBeGreaterThan(0);
+      expect(Number(patRtcStats?.videoFramesDecoded)).toBeGreaterThan(0);
+      expect(Number(patRtcStats?.audioPacketsReceived)).toBeGreaterThan(0);
+      expect(Number(patRtcStats?.outboundAudioPackets)).toBeGreaterThan(0);
+
+      // Verify controls: Low Data, Mute, Camera toggle
+      const lowDataBtn = doctorPage.getByRole('button', { name: /Low Data/i });
+      if (await lowDataBtn.isVisible().catch(() => false)) await lowDataBtn.click();
+      const micBtn = doctorPage.getByRole('button', { name: /Mic On|Unmute Mic/i }).first();
+      if (await micBtn.isVisible().catch(() => false)) {
+        await micBtn.click();
+        await doctorPage.waitForTimeout(200);
+        await micBtn.click();
+      }
+      const camBtn = doctorPage.getByRole('button', { name: /Camera On|Start Camera/i }).first();
+      if (await camBtn.isVisible().catch(() => false)) {
+        await camBtn.click();
+        await doctorPage.waitForTimeout(200);
+        await camBtn.click();
+      }
+
       const docVideoState = await doctorPage.evaluate(() =>
         Array.from(document.querySelectorAll('video')).map((v) => ({
           readyState: v.readyState,
@@ -231,12 +270,20 @@ test.describe('Full-stack authenticated browser E2E (isolated PostgreSQL)', () =
 
       await saveShot(doctorPage, '07-video-call-doctor.png');
 
-      // Doctor ends call
+      // Doctor ends call & verify camera/mic hardware tracks are released (null / ended)
       const endBtn = doctorPage.getByRole('button', { name: /End Call/i });
       if (await endBtn.isVisible().catch(() => false)) {
         await endBtn.click();
         await doctorPage.waitForTimeout(1500);
       }
+      const activeLocalTracks = await doctorPage.evaluate(() =>
+        Array.from(document.querySelectorAll('video')).reduce((acc, v) => {
+          const s = v.srcObject as MediaStream | null;
+          return acc + (s ? s.getTracks().filter((t) => t.readyState === 'live').length : 0);
+        }, 0),
+      );
+      expect(activeLocalTracks).toBe(0);
+      console.log('APP_WEBRTC_TRACKS_RELEASED=true');
 
       // 5. Doctor issues signed test e-Prescription via /portal?prescribe=<id> (real API persistence + UI)
       const docRxRes = await doctorPage.evaluate(

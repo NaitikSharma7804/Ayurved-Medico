@@ -98,6 +98,68 @@ export function startConsultationCall(options: Options) {
       if (options.onStats && (routeLabel || rttMs !== null || fps !== null)) {
         options.onStats({ route: routeLabel || 'Connecting', fps, framesDecoded, packetLoss, rttMs });
       }
+      if (typeof window !== 'undefined') {
+        let audioPacketsReceived = 0;
+        let audioBytesReceived = 0;
+        let audioEnergy = 0;
+        let videoBytesReceived = 0;
+        let videoFramesDecoded = 0;
+        let videoFramesRendered = 0;
+        let outboundAudioPackets = 0;
+        let outboundVideoBytes = 0;
+        let relayProtocol = '';
+        let localCandidateType = '';
+        let remoteCandidateType = '';
+        stats.forEach((row) => {
+          if (row.type === 'inbound-rtp' && row.kind === 'audio') {
+            audioPacketsReceived += row.packetsReceived || 0;
+            audioBytesReceived += row.bytesReceived || 0;
+            audioEnergy = Math.max(audioEnergy, row.totalAudioEnergy || 0);
+          }
+          if (row.type === 'inbound-rtp' && row.kind === 'video') {
+            videoBytesReceived += row.bytesReceived || 0;
+            videoFramesDecoded += row.framesDecoded || 0;
+            videoFramesRendered += row.framesPerSecond ? Math.round(row.framesPerSecond) : 0;
+          }
+          if (row.type === 'outbound-rtp' && row.kind === 'audio') {
+            outboundAudioPackets += row.packetsSent || 0;
+          }
+          if (row.type === 'outbound-rtp' && row.kind === 'video') {
+            outboundVideoBytes += row.bytesSent || 0;
+          }
+          if (row.type === 'transport' && row.selectedCandidatePairId) {
+            const pair = stats.get(row.selectedCandidatePairId);
+            const loc = stats.get(pair?.localCandidateId);
+            const rem = stats.get(pair?.remoteCandidateId);
+            if (loc) {
+              localCandidateType = loc.candidateType || '';
+              relayProtocol = loc.relayProtocol || '';
+            }
+            if (rem) remoteCandidateType = rem.candidateType || '';
+          }
+        });
+        (window as Window & { __pamchRtcStats?: unknown }).__pamchRtcStats = {
+          role: options.doctor ? 'DOCTOR' : 'PATIENT',
+          connectionState: connection.connectionState,
+          iceConnectionState: connection.iceConnectionState,
+          route: routeLabel || 'Connecting',
+          localCandidateType,
+          remoteCandidateType,
+          relayProtocol,
+          rttMs,
+          fps,
+          packetLoss,
+          videoFramesDecoded,
+          videoBytesReceived,
+          videoFramesRendered,
+          audioPacketsReceived,
+          audioBytesReceived,
+          audioEnergy,
+          outboundAudioPackets,
+          outboundVideoBytes,
+          updatedAt: Date.now(),
+        };
+      }
     } catch {
       /* Older browsers may not expose the selected pair. */
     }
