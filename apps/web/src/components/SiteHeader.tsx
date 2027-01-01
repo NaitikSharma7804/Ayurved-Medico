@@ -97,7 +97,7 @@ export function SiteHeader() {
 
       {/* Main navigation */}
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3">
-        <Link href={isDoctor ? '/portal' : isAdmin ? '/admin' : '/'} className="flex items-center gap-3">
+        <Link href={isDoctor ? '/portal' : isAdmin ? '/admin' : isPharmacist ? '/pharmacist' : '/'} className="flex items-center gap-3">
           <img
             src="/pamch-logo.png?v=2"
             alt="Punjab Ayurved College's Pharmacy logo"

@@ -10,6 +10,10 @@ import { EMERGENCY_NUMBERS, type AuthenticatedUser } from '@pamch/shared-types';
 import { PrismaService } from '../../common/prisma.service';
 import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
+import {
+  isTestPrescriptionMode,
+  TEST_PRESCRIPTION_WATERMARK,
+} from '../../common/controlled-mode';
 
 export interface IntakeInput {
   appointmentId?: string | null;
@@ -546,6 +550,8 @@ export class ConsultationsService {
       doctorRegistrationNo: doctor.registrationNo,
       doctorQualification: doctor.qualification,
       issuedAt: rx.issuedAt,
+      isTestPrescription: isTestPrescriptionMode(),
+      watermark: isTestPrescriptionMode() ? TEST_PRESCRIPTION_WATERMARK : null,
       items: rx.items,
     };
   }
@@ -585,6 +591,8 @@ export class ConsultationsService {
       authentic: this.crypto.timingSafeEqualHex(recomputed, rx.signatureHash),
       rxNumber: rx.rxNumber,
       issuedAt: rx.issuedAt,
+      isTestPrescription: isTestPrescriptionMode(),
+      watermark: isTestPrescriptionMode() ? TEST_PRESCRIPTION_WATERMARK : null,
       practitioner: {
         name: rx.doctor.user.fullName,
         qualification: rx.doctor.qualification,
@@ -792,7 +800,8 @@ export class ConsultationsService {
       rxNumber: rx.rxNumber,
       issuedAt: rx.issuedAt,
       doctor: rx.doctor,
-      simulated: process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true',
+      simulated: isTestPrescriptionMode(),
+      watermark: isTestPrescriptionMode() ? TEST_PRESCRIPTION_WATERMARK : null,
       matches,
     };
   }

@@ -59,6 +59,7 @@ export class PharmacyService {
     const flags = getControlledModeFlags();
     const controlledTestingMode =
       flags.controlledTestingMode ||
+      !flags.realFulfilment ||
       !process.env.RAZORPAY_KEY_ID ||
       process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
 

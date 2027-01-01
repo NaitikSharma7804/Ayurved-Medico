@@ -28,6 +28,8 @@ export default function LoginPage() {
     setUser(user);
     if (user.roles.some((r) => ['SUPER_ADMIN', 'COLLEGE_ADMIN', 'CONTENT_EDITOR'].includes(r))) {
       router.push('/admin');
+    } else if (user.roles.some((r) => ['PHARMACIST', 'STORE_MANAGER'].includes(r))) {
+      router.push('/pharmacist');
     } else {
       router.push('/portal');
     }
@@ -185,7 +187,7 @@ export default function LoginPage() {
               </label>
             )}
             {!sent && sms.notice}
-            {tab === 'register' && <PatientFields />}
+            {tab === 'register' && sent && <PatientFields />}
             <button disabled={loading} className="btn-primary w-full">
               {loading
                 ? 'Please wait...'

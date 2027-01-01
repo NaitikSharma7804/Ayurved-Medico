@@ -16,6 +16,7 @@
     "test": "turbo run test",
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test --project=chromium-desktop",
+    "test:e2e:full": "node scripts/e2e-browser-full.cjs",
     "test:e2e:headed": "playwright test --headed",
     "test:e2e:report": "playwright show-report",
     "db:generate": "pnpm --filter @pamch/api prisma:generate",

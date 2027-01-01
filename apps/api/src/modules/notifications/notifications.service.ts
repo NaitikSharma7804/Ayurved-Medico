@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../common/prisma.service';
+import { isExternalNotificationsAllowed } from '../../common/controlled-mode';
 
 @Injectable()
 export class NotificationsService {
@@ -64,5 +65,28 @@ export class NotificationsService {
     } catch {
       // Never break core transaction if secondary notification write fails.
     }
+  }
+
+  /**
+   * Central safety gate for outbound SMS, WhatsApp, and email adapters.
+   * Always blocked while CONTROLLED_TESTING_MODE is active or ALLOW_EXTERNAL_NOTIFICATIONS != true.
+   */
+  async dispatchExternalBlockedCheck(channel: 'SMS' | 'WHATSAPP' | 'EMAIL', recipientMask: string) {
+    if (!isExternalNotificationsAllowed()) {
+      return {
+        delivered: false,
+        blocked: true,
+        channel,
+        recipientMask,
+        reason: 'EXTERNAL_NOTIFICATIONS_DISABLED',
+      };
+    }
+    return {
+      delivered: false,
+      blocked: true,
+      channel,
+      recipientMask,
+      reason: 'EXTERNAL_PROVIDER_NOT_CONFIGURED',
+    };
   }
 }

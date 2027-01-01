@@ -4,6 +4,7 @@ import type { AuthenticatedUser } from '@pamch/shared-types';
 import { PrismaService } from '../../common/prisma.service';
 import { AuditService } from '../../common/audit.service';
 import { ResponseCacheService } from '../../common/cache.service';
+import { getControlledModeFlags } from '../../common/controlled-mode';
 
 @Injectable()
 export class AdminService {
@@ -155,9 +156,12 @@ export class AdminService {
     const avgOrderValuePaise = validOrders > 0 ? Math.round(revenuePaise / validOrders) : 0;
     const completionRatePct =
       consultationsTotal > 0 ? Math.round((consultationsCompleted / consultationsTotal) * 100) : 0;
+    const flags = getControlledModeFlags();
     const simulatedMode =
-      process.env.NODE_ENV !== 'production' ||
-      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ||
+      flags.controlledTestingMode ||
+      flags.simulatedPayments ||
+      flags.simulatedShipping ||
+      !flags.realFulfilment ||
       !process.env.RAZORPAY_KEY_ID ||
       process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
 
@@ -262,9 +266,12 @@ export class AdminService {
       'Pincode',
       'Mode',
     ].join(',');
+    const flags = getControlledModeFlags();
     const isSimulated =
-      process.env.NODE_ENV !== 'production' ||
-      process.env.NEXT_PUBLIC_FIREBASE_TEST_ONLY === 'true' ||
+      flags.controlledTestingMode ||
+      flags.simulatedPayments ||
+      flags.simulatedShipping ||
+      !flags.realFulfilment ||
       !process.env.RAZORPAY_KEY_ID ||
       process.env.RAZORPAY_KEY_ID === 'rzp_test_placeholder';
     const modeLabel = isSimulated ? 'SIMULATED_TEST' : 'LIVE';

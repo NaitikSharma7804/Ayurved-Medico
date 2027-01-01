@@ -100,3 +100,8 @@ jobs:
 
       - name: Run Playwright E2E, i18n, 11-viewport, axe-core & synthetic WebRTC tests
         run: pnpm test:e2e:smoke
+
+      - name: Run full-stack authenticated browser E2E (isolated CI Postgres + app WebRTC)
+        run: node scripts/e2e-browser-full.cjs
+        env:
+          E2E_DATABASE_URL: postgresql://pamch:pamch_ci_password@localhost:5432/pamch_ci?schema=public

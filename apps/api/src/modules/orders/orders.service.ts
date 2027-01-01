@@ -13,6 +13,7 @@ import { isOrderTransitionAllowed, MockShippingProvider } from '../../common/pro
 import {
   isControlledTestingMode,
   isPaymentSimulationAllowed,
+  isRealFulfilmentAllowed,
   isShippingSimulationAllowed,
 } from '../../common/controlled-mode';
 
@@ -50,6 +51,22 @@ export class OrdersService {
     if (!storeLive) {
       throw new ForbiddenException(
         'Pharmacy store launch switch is OFF until pharmacy licences are verified.',
+      );
+    }
+
+    const controlledMode = isControlledTestingMode();
+    if (
+      controlledMode &&
+      !isPaymentSimulationAllowed() &&
+      !isShippingSimulationAllowed()
+    ) {
+      throw new ForbiddenException(
+        'Order creation is blocked while CONTROLLED_TESTING_MODE has both payment and shipping simulation disabled.',
+      );
+    }
+    if (!controlledMode && !isRealFulfilmentAllowed() && !isPaymentSimulationAllowed()) {
+      throw new ForbiddenException(
+        'Real order fulfilment is disabled until commercial and regulatory approvals are complete.',
       );
     }
 
@@ -164,11 +181,17 @@ export class OrdersService {
     await this.notifySafe(
       user.id,
       `Order ${orderNumber} Received`,
-      needsRx
-        ? 'Your order is awaiting pharmacist prescription review.'
-        : 'Your order has been received. Complete payment to proceed.',
+      controlledMode
+        ? 'SIMULATED TEST ORDER — no real payment or medicine dispatch will occur.'
+        : needsRx
+          ? 'Your order is awaiting pharmacist prescription review.'
+          : 'Your order has been received. Complete payment to proceed.',
     );
-    return order;
+    return {
+      ...order,
+      simulated: controlledMode,
+      controlledTestingMode: controlledMode,
+    };
   }
 
   async listScoped(user: AuthenticatedUser) {
@@ -417,18 +440,30 @@ export class OrdersService {
         data: { status: input.status },
       });
       if (input.status === 'SHIPPED' && (input.trackingNumber || input.courierName)) {
-        const trackingNumber =
-          input.trackingNumber?.trim() ||
-          `SHP-${Date.now()}-${this.crypto.randomToken(3).toUpperCase()}`;
+        const simOnly = isShippingSimulationAllowed() || isControlledTestingMode();
+        if (!simOnly && !isRealFulfilmentAllowed()) {
+          throw new ForbiddenException(
+            'Real shipping is disabled until courier onboarding and regulatory approval are complete.',
+          );
+        }
+        const rawTracking = input.trackingNumber?.trim();
+        const trackingNumber = simOnly
+          ? rawTracking?.startsWith('MOCK-')
+            ? rawTracking
+            : `MOCK-${(rawTracking || this.crypto.randomToken(4)).toUpperCase()}`
+          : rawTracking || `SHP-${Date.now()}-${this.crypto.randomToken(3).toUpperCase()}`;
+        const courierName = simOnly
+          ? `${(input.courierName?.trim() || 'Mock Courier').replace(/\s*\(SIMULATED\)$/i, '')} (SIMULATED)`
+          : input.courierName?.trim() || 'PAMCH Courier';
         await tx.shipment.upsert({
           where: { trackingNumber },
           update: {
-            courierName: input.courierName?.trim() || 'PAMCH Courier',
+            courierName,
             status: 'IN_TRANSIT',
           },
           create: {
             orderId,
-            courierName: input.courierName?.trim() || 'PAMCH Courier',
+            courierName,
             trackingNumber,
             status: 'IN_TRANSIT',
           },
@@ -447,8 +482,20 @@ export class OrdersService {
         status: input.status,
         courierName: input.courierName || null,
         trackingNumber: input.trackingNumber || null,
+        simulated: isControlledTestingMode() || isShippingSimulationAllowed(),
       },
     });
+    if (['SHIPPED', 'DELIVERED', 'CANCELLED'].includes(input.status)) {
+      await this.notifyPatientOfOrder(
+        order.patientId,
+        `Order ${order.orderNumber} — ${input.status}`,
+        input.status === 'SHIPPED'
+          ? 'Your order has been marked dispatched (simulated in testing mode).'
+          : input.status === 'DELIVERED'
+            ? 'Your order has been marked delivered.'
+            : 'Your order status has been updated to cancelled.',
+      );
+    }
     return updated;
   }
 
@@ -531,13 +578,49 @@ export class OrdersService {
   }
 
   async createShipment(orderId: string, courierName: string, actor: AuthenticatedUser) {
-    const order = await this.prisma.order.findUnique({ where: { id: orderId } });
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: { shipments: { orderBy: { createdAt: 'desc' }, take: 1 } },
+    });
     if (!order) throw new NotFoundException('Order not found');
-    if (!isShippingSimulationAllowed()) {
+
+    const simAllowed = isShippingSimulationAllowed();
+    const realAllowed = isRealFulfilmentAllowed();
+    if (!simAllowed) {
+      if (!realAllowed) {
+        throw new ForbiddenException(
+          'Live shipping provider is not configured and simulated shipping is disabled.',
+        );
+      }
+      if (!actor.roles.some((r) => ['STORE_MANAGER', 'SUPER_ADMIN'].includes(r))) {
+        throw new ForbiddenException(
+          'PHARMACIST role may only create simulated shipments; real courier booking requires STORE_MANAGER or SUPER_ADMIN.',
+        );
+      }
       throw new ForbiddenException(
-        'Live shipping provider is not configured and simulated shipping is disabled.',
+        'Real courier booking adapter is not yet enabled. Use controlled testing mode for simulated dispatch.',
       );
     }
+
+    // Idempotency: return existing simulated shipment instead of duplicating rows
+    const existingShipment = order.shipments?.[0];
+    if (existingShipment) {
+      return {
+        ...existingShipment,
+        idempotent: true,
+        simulated: existingShipment.trackingNumber.startsWith('MOCK-'),
+        labelNote: existingShipment.trackingNumber.startsWith('MOCK-')
+          ? 'SIMULATED SHIPMENT — NOT FOR REAL DISPATCH'
+          : 'EXISTING SHIPMENT RECORD',
+      };
+    }
+
+    if (!['PAID', 'RX_APPROVED', 'BATCH_ALLOCATED', 'PACKED'].includes(order.status)) {
+      throw new BadRequestException(
+        `Order in status ${order.status} is not ready for shipment creation.`,
+      );
+    }
+
     const mockResult = await new MockShippingProvider().createShipment({
       orderNumber: order.orderNumber,
       pincode: order.pincode,
@@ -562,8 +645,14 @@ export class OrdersService {
       resourceId: orderId,
       metadata: { trackingNumber: mockResult.trackingNumber, simulated: true },
     });
+    await this.notifyPatientOfOrder(
+      order.patientId,
+      `Order Dispatched (SIMULATED) — ${order.orderNumber}`,
+      `Simulated tracking: ${mockResult.trackingNumber}. No real courier pickup occurs in testing mode.`,
+    );
     return {
       ...shipment[0],
+      idempotent: false,
       simulated: mockResult.simulated,
       labelNote: mockResult.labelNote,
     };
@@ -632,11 +721,12 @@ export class OrdersService {
     const keySecret = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_secret_placeholder';
     const isPlaceholder =
       !keyId || keyId === 'rzp_test_placeholder' || keySecret === 'rzp_test_secret_placeholder';
+    const forceSimulator = isControlledTestingMode() || !isRealFulfilmentAllowed();
 
     let providerOrderId: string;
     let mode: 'razorpay_checkout' | 'sandbox_simulator' = 'razorpay_checkout';
 
-    if (isPlaceholder) {
+    if (isPlaceholder || forceSimulator) {
       if (!isPaymentSimulationAllowed()) {
         throw new BadRequestException(
           'Payment provider is not configured and simulated payments are disabled.',
@@ -732,8 +822,9 @@ export class OrdersService {
     const keySecret = process.env.RAZORPAY_KEY_SECRET || 'rzp_test_secret_placeholder';
     const isPlaceholder =
       !keyId || keyId === 'rzp_test_placeholder' || keySecret === 'rzp_test_secret_placeholder';
+    const forceSimulator = isControlledTestingMode() || !isRealFulfilmentAllowed();
 
-    if (isPlaceholder) {
+    if (isPlaceholder || forceSimulator) {
       if (!isPaymentSimulationAllowed()) {
         throw new BadRequestException('Simulated payment verification is disabled.');
       }

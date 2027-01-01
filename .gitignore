@@ -27,3 +27,5 @@ test-results/
 
 google-services.json
 GoogleService-Info.plist
+*.apk
+*.aab

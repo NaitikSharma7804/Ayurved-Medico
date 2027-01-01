@@ -7,13 +7,16 @@ import { AuthGuard } from '../src/common/guards';
 import { CryptoService } from '../src/common/crypto.service';
 import {
   getControlledModeFlags,
+  getControlledModeWarnings,
   isControlledTestingMode,
   isExternalNotificationsAllowed,
   isPaymentSimulationAllowed,
   isRealFulfilmentAllowed,
   isShippingSimulationAllowed,
+  isTestPrescriptionMode,
 } from '../src/common/controlled-mode';
 import { OrdersService } from '../src/modules/orders/orders.service';
+import { NotificationsService } from '../src/modules/notifications/notifications.service';
 
 describe('Controlled Testing Mode & Public Auth Linking Regressions', () => {
   const prevEnv = { ...process.env };
@@ -108,16 +111,21 @@ describe('Controlled Testing Mode & Public Auth Linking Regressions', () => {
     ).rejects.toThrow(/webhook secret is not configured/);
   });
 
-  it('always produces MOCK-* simulated shipment records in createShipment', async () => {
+  it('always produces MOCK-* simulated shipment records in createShipment and is idempotent', async () => {
     const prisma = {
       order: {
         findUnique: jest.fn().mockResolvedValue({
           id: 'ord-1',
           orderNumber: 'PAMCH-ORD-1',
           pincode: '335037',
+          status: 'PACKED',
+          patientId: 'pat-1',
+          shipments: [],
         }),
         update: jest.fn().mockResolvedValue({}),
       },
+      patientProfile: { findUnique: jest.fn().mockResolvedValue({ userId: 'pat-u1' }) },
+      notification: { create: jest.fn().mockResolvedValue({}) },
       shipment: {
         create: jest.fn().mockImplementation(async ({ data }: any) => data),
       },
@@ -134,14 +142,124 @@ describe('Controlled Testing Mode & Public Auth Linking Regressions', () => {
     };
     const out = await svc.createShipment('ord-1', 'Demo Courier', staff);
     expect(out.simulated).toBe(true);
+    expect(out.idempotent).toBe(false);
     expect(out.trackingNumber).toMatch(/^MOCK-/);
     expect(out.labelNote).toContain('SIMULATED');
 
+    // Second call returns existing shipment idempotently (no duplicate row created)
+    prisma.order.findUnique.mockResolvedValueOnce({
+      id: 'ord-1',
+      orderNumber: 'PAMCH-ORD-1',
+      pincode: '335037',
+      status: 'SHIPPED',
+      patientId: 'pat-1',
+      shipments: [{ id: 'shp-1', trackingNumber: out.trackingNumber, courierName: out.courierName }],
+    });
+    const dup = await svc.createShipment('ord-1', 'Demo Courier', staff);
+    expect(dup.idempotent).toBe(true);
+    expect(dup.trackingNumber).toBe(out.trackingNumber);
+    expect(prisma.shipment.create).toHaveBeenCalledTimes(1);
+
+    // Order not ready for shipping is rejected
+    prisma.order.findUnique.mockResolvedValueOnce({
+      id: 'ord-2',
+      orderNumber: 'PAMCH-ORD-2',
+      pincode: '335037',
+      status: 'PENDING_RX_REVIEW',
+      patientId: 'pat-1',
+      shipments: [],
+    });
+    await expect(svc.createShipment('ord-2', 'Demo Courier', staff)).rejects.toThrow(
+      BadRequestException,
+    );
+
+    // Real shipping disabled for PHARMACIST even if ALLOW_REAL_FULFILMENT=true outside controlled mode
     process.env.CONTROLLED_TESTING_MODE = 'false';
     process.env.ALLOW_SIMULATED_SHIPPING = 'false';
-    await expect(svc.createShipment('ord-1', 'Demo Courier', staff)).rejects.toThrow(
+    process.env.ALLOW_REAL_FULFILMENT = 'true';
+    prisma.order.findUnique.mockResolvedValueOnce({
+      id: 'ord-1',
+      orderNumber: 'PAMCH-ORD-1',
+      pincode: '335037',
+      status: 'PACKED',
+      patientId: 'pat-1',
+      shipments: [],
+    });
+    await expect(svc.createShipment('ord-1', 'Live Courier', staff)).rejects.toThrow(
       ForbiddenException,
     );
+  });
+
+  it('fails safe on contradictory flags while CONTROLLED_TESTING_MODE=true and blocks live Razorpay fetch', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.CONTROLLED_TESTING_MODE = 'true';
+    process.env.ALLOW_REAL_FULFILMENT = 'true';
+    process.env.ALLOW_EXTERNAL_NOTIFICATIONS = 'true';
+    process.env.ALLOW_SIMULATED_PAYMENTS = 'true';
+    process.env.RAZORPAY_KEY_ID = 'rzp_live_should_never_be_called';
+    process.env.RAZORPAY_KEY_SECRET = 'secret_should_never_be_called';
+
+    expect(isControlledTestingMode()).toBe(true);
+    expect(isRealFulfilmentAllowed()).toBe(false);
+    expect(isExternalNotificationsAllowed()).toBe(false);
+    expect(isTestPrescriptionMode()).toBe(true);
+    const warnings = getControlledModeWarnings();
+    expect(warnings.length).toBeGreaterThanOrEqual(3);
+
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    const prisma = {
+      order: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'ord-live-guard',
+          orderNumber: 'PAMCH-ORD-GUARD',
+          totalPaise: 50000,
+          patient: { userId: 'pat-u1' },
+        }),
+      },
+      payment: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const svc = new OrdersService(prisma as any, crypto, audit as any, {} as any);
+    const res = await svc.createRazorpayOrder('ord-live-guard', patient);
+    expect(res.mode).toBe('sandbox_simulator');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+
+    const notifSvc = new NotificationsService({} as any);
+    await expect(notifSvc.dispatchExternalBlockedCheck('SMS', '+91****9999')).resolves.toMatchObject({
+      delivered: false,
+      blocked: true,
+      reason: 'EXTERNAL_NOTIFICATIONS_DISABLED',
+    });
+  });
+
+  it('blocks order creation when controlled mode disables all simulation and blocks unapproved live COD', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.CONTROLLED_TESTING_MODE = 'true';
+    process.env.ALLOW_SIMULATED_PAYMENTS = 'false';
+    process.env.ALLOW_SIMULATED_SHIPPING = 'false';
+    const pharmacy = { isStoreLive: jest.fn().mockResolvedValue(true) };
+    const svc = new OrdersService({} as any, crypto, audit as any, pharmacy as any);
+    await expect(
+      svc.createOrder(patient, {
+        shippingAddress: '12 Test',
+        city: 'Sri Ganganagar',
+        state: 'Rajasthan',
+        pincode: '335037',
+        paymentMethod: 'COD',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    process.env.CONTROLLED_TESTING_MODE = 'false';
+    process.env.ALLOW_REAL_FULFILMENT = 'false';
+    await expect(
+      svc.createOrder(patient, {
+        shippingAddress: '12 Test',
+        city: 'Sri Ganganagar',
+        state: 'Rajasthan',
+        pincode: '335037',
+        paymentMethod: 'COD',
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('separates explicit controlled-mode server flags cleanly from Firebase auth test flag', () => {

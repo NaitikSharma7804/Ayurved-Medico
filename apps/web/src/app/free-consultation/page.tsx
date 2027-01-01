@@ -325,6 +325,13 @@ function FreeConsultationInner() {
       );
       setVideoInfo(token);
       setStage('video');
+      if (typeof window !== 'undefined') {
+        window.history.replaceState(
+          null,
+          '',
+          `/free-consultation?join=${encodeURIComponent(created.consultationId)}`,
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to start consultation.');
     } finally {

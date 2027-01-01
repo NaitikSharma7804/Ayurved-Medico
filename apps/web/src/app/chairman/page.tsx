@@ -253,9 +253,9 @@ export default function ChairmanDashboardPage() {
             </button>
           ))}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="rounded border border-cream-300 px-2 py-1" />
+            <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="rounded border border-cream-300 px-2 py-1" />
             <span className="text-ink-500">to</span>
-            <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="rounded border border-cream-300 px-2 py-1" />
+            <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="rounded border border-cream-300 px-2 py-1" />
           </div>
         </section>
       )}
